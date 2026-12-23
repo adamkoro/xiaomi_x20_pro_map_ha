@@ -5,13 +5,10 @@ For how the code works today, see [architecture.md](architecture.md).
 
 ## Open questions
 
-1. What is the format of p10.4 `vacuum-position` on d102gl (keys, units, angle), and
-   does xiaomi_home push it, or only answer polls? The camera's `robot_position_raw` will tell.
-2. Does the robot upload fresh maps while idle, or only while cleaning/mapping?
-3. Where does the furniture the app shows (bed, sofa, …) live? No reference parser reads
-   it: xiaomi-vac only knows rooms (`map_room_info`) and carpets (`carpets[].p`, 4 corner
-   points, from the separate p10.7 object). The camera's `map_keys` (shape of every map-JSON
-   key) and `map_3d_info` (raw p10.9) are there to find out.
+1. What do the furniture `type` codes mean (bed, sofa, …), and is `pos` really a list of corner
+   points? The camera's `furniture` attribute shows the raw list. The one other project that
+   mentions it ([xiaomi-vacuum-ov51gl](https://github.com/jrrome/xiaomi-vacuum-ov51gl/blob/main/docs/map.md))
+   has `{"type": 1110, "pos": [x1, y1, …]}`, without a list of codes.
 
 Answered:
 
@@ -20,9 +17,17 @@ Answered:
 - The legacy route that works for d102gl is `/v2/home/get_interim_file_url_pro`.
 - p10.1 holds `<uid>/<did>/0`, the cloud object name.
 - The map blob is the "version 2" JSON format.
+- p10.4 `vacuum-position` is always an empty string on d102gl, also while cleaning, and is never
+  pushed. The robot's position is `position` in the map file.
+- Headings (`position.yaw`, `pile_yaw`) are milliradians, counter-clockwise from +x.
+- The robot uploads a map about every 10 s while cleaning and returning, then a few more while the
+  base station works. Standing in the dock it uploads nothing.
+- The furniture is in the map file: `furniture`, a list of `{id, pos, type, update}`. p10.9
+  `map-3d-info` is always empty.
 
-Ideas for later: room names (p2.16), and the live trajectory object (p10.2) if the path in the
-map file lags too much.
+Details: [v0.6.0](#v060-measured-on-the-real-robot).
+
+Ideas for later: room names (`room_attrs[].room_name` with `name_pos_x/y` in the map file).
 
 ## Research findings (2026-11-14)
 
@@ -36,7 +41,7 @@ map file lags too much.
 | p10.1 | `map-obj-name` | read, notify | cloud object name of the current map blob |
 | p10.2 | `trajectory-obj-name` | read, notify | cloud object name of the cleaning path |
 | p10.3 | `clean-record` | read, notify | |
-| p10.4 | `vacuum-position` | read, notify | robot position (string, format unknown) |
+| p10.4 | `vacuum-position` | read, notify | robot position (always empty on d102gl) |
 | p10.5 | `map-management` | read, notify | |
 | p10.6 | `current-map-id` | read, notify | |
 | p10.7 | `carpet-obj-name` | read, notify | carpet layer object |
@@ -235,3 +240,25 @@ JSON format.
 
 The integration imports its own new files after an update, see
 [architecture.md](architecture.md#hot-update).
+
+### v0.6.0: measured on the real robot
+
+2026-12-23, from the camera's attributes and the recorder history of Xiaomi Home's own sensors
+(3 days, several cleans):
+
+- **p10.4** (`vacuum-position`): only `""`, in every state. Read from Xiaomi's cloud cache
+  (`datasource: 1`, the only one Xiaomi Home offers); asking the robot directly
+  (`datasource: 2`) was not tried.
+- **p10.1** (`map-obj-name`): plain `<uid>/<did>/0` when idle. While cleaning, Xiaomi Home gets
+  `{"index": 1798033997, "obj_name": "<uid>/<did>/0"}` pushed every ~10 s; `index` is the upload
+  time. Up to 0.5.1 the camera used that whole JSON text as the object name, so the first request
+  of each download failed and the guessed name saved it.
+- **Uploads while docked**: some in the minutes after a clean (dust, mop washing), then none for
+  hours, apart from a rare single one.
+- **Heading**: `pile_yaw` is 7853 = 2.5 π × 1000, so milliradians: 90°, straight out of the dock.
+  Read as centi-degrees (up to 0.5.1) it gave 78.5°, and that is how the docked robot was drawn too.
+  [ha-xiaomi-live-map](https://github.com/ArnavVarshney/ha-xiaomi-live-map) and
+  [RabiRoute](https://github.com/vb2250158/RabiRoute) found the same unit on other models.
+- **Map JSON keys**: `map_id, map_type, width, height, resolution, origin_x/y, have_pile,
+  pile_x/y/yaw, task_id, map_name, map_room_info, room_attrs, furniture, map_3d_info` (wall lines
+  per room)`, position, current_cleaning_config, paths`.

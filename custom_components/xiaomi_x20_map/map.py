@@ -2,7 +2,7 @@
 
 Ported from letitbe-dull/xiaomi-vac (xiaomi_json_decrypt.py, map_vector.py),
 which reverse-engineered it from the Xiaomi Home app's robovac plugin.
-Hardware-confirmed there on d109gl / ov42gl; d102gl is in the same family.
+Works on a real d102gl.
 """
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ import hashlib
 import io
 import json
 import math
-import re
 import zlib
 
 from cryptography.hazmat.primitives import padding
@@ -76,66 +75,37 @@ for _v in range(256):
 
 DOCK_COLOR = (0x2e, 0xa0, 0x43)
 ROBOT_COLOR = (0x1e, 0x6f, 0xd9)
+FURNITURE_COLOR = (0x59, 0x59, 0x59)
 PATH_COLOR = (0xff, 0xff, 0xff, 0xff)  # opaque: alpha shows the card background (grey)
 ROBOT_RADIUS_MM = 175  # X20 Pro is ~35 cm across
 
 
-def yaw_degrees(v) -> float | None:
-    """Heading in degrees, counter-clockwise from +x. Xiaomi mixes radians,
-    centi-degrees and degrees across models (see vacuum_map_parser_xiaomi)."""
+def pose(p) -> tuple[float, float, int | None] | None:
+    """{"x", "y", "yaw"} of the map JSON -> (x_mm, y_mm, heading), or None if unreadable.
+    Heading: degrees counter-clockwise from +x. The robot sends milliradians."""
     try:
-        v = float(v)
-    except (TypeError, ValueError):
+        x, y = float(p["x"]), float(p["y"])
+    except (KeyError, TypeError, ValueError):
         return None
-    if abs(v) <= 2 * math.pi + 0.001:
-        return math.degrees(v) % 360
-    if abs(v) > 360:
-        return (v / 100) % 360
-    return v % 360
+    try:
+        return x, y, round(math.degrees(float(p["yaw"]) / 1000)) % 360
+    except (KeyError, TypeError, ValueError):
+        return x, y, None
 
 
-_YAW_KEYS = ("yaw", "phi", "angle", "a", "theta", "robotPhi", "direction")
-
-
-def parse_position(raw) -> tuple[float, float, float | None] | None:
-    """p10.4 vacuum-position -> (x_mm, y_mm, yaw_deg | None), or None if unreadable.
-
-    The d102gl format is not documented. Accepted: JSON or plain dict
-    {"x","y","yaw"|"phi"|...}, nested under "position"/"pos"; Dreame-style
-    {"robotPos": [x, y], "robotPhi": a}; a list [x, y(, a)]; or "x,y(,a)" text.
-    Units are assumed to be the map's millimetres.
-    """
-    if isinstance(raw, str):
+def object_name(raw) -> str | None:
+    """p10.1 map-obj-name: "<uid>/<did>/0", or while cleaning
+    {"index": <upload time>, "obj_name": "<uid>/<did>/0"} as JSON text."""
+    if isinstance(raw, str) and raw.startswith("{"):
         try:
-            raw = json.loads(raw)
+            raw = json.loads(raw).get("obj_name")
         except ValueError:
-            nums = re.findall(r"-?\d+(?:\.\d+)?", raw)
-            raw = [float(n) for n in nums]
-    if isinstance(raw, dict):
-        for k in ("position", "pos", "robotPos", "robot_pos"):
-            inner = raw.get(k)
-            if isinstance(inner, dict):
-                return parse_position({**raw, **inner, k: None})
-            if isinstance(inner, (list, tuple)) and len(inner) >= 2:
-                yaw = next((raw[y] for y in _YAW_KEYS if y in raw), None)
-                return parse_position([*inner[:2], yaw] if yaw is not None else inner)
-        try:
-            x, y = float(raw["x"]), float(raw["y"])
-        except (KeyError, TypeError, ValueError):
             return None
-        return x, y, yaw_degrees(next((raw[k] for k in _YAW_KEYS if k in raw), None))
-    if isinstance(raw, (list, tuple)) and len(raw) >= 2:
-        try:
-            x, y = float(raw[0]), float(raw[1])
-        except (TypeError, ValueError):
-            return None
-        return x, y, yaw_degrees(raw[2]) if len(raw) > 2 else None
-    return None
+    return raw if raw and isinstance(raw, str) else None
 
 
 class MapImage:
-    """Base image (rooms, walls, path, dock) drawn once per map download;
-    png(robot) stamps only the robot on a copy, cheap enough for every position update."""
+    """Rooms, walls, furniture, path, dock and robot, drawn once per map download."""
 
     def __init__(self, data: dict, scale: int = 2):
         w, h = int(data["width"]), int(data["height"])
@@ -159,6 +129,15 @@ class MapImage:
                                          Image.Resampling.NEAREST)
 
         draw = ImageDraw.Draw(img)
+        self.furniture = data.get("furniture")
+        for item in self.furniture if isinstance(self.furniture, list) else ():
+            try:  # "pos": corner points [x1, y1, x2, y2, ...] in mm
+                pos = [float(v) for v in item["pos"]]
+            except (KeyError, TypeError, ValueError):
+                continue
+            corners = [self.to_px(*xy) for xy in zip(pos[::2], pos[1::2])]
+            if len(corners) > 2:
+                draw.polygon(corners, outline=FURNITURE_COLOR)
         paths = data.get("paths")
         pts = paths.get("points") if isinstance(paths, dict) else paths
         line = [self.to_px(p["x"], p["y"]) for p in pts or ()
@@ -167,13 +146,13 @@ class MapImage:
             draw.line(line, fill=PATH_COLOR, width=max(1, scale // 2))
         self.dock = None
         if data.get("have_pile", True):  # no or unreadable pile_x/pile_y: just no dock
-            self.dock = parse_position({"x": data.get("pile_x"), "y": data.get("pile_y"),
-                                        "yaw": data.get("pile_yaw")})
+            self.dock = pose({k: data.get(f"pile_{k}") for k in ("x", "y", "yaw")})
         if self.dock:
             self._marker(draw, self.dock, DOCK_COLOR, square=True)
-        # Robot pose saved in the map file: the fallback when p10.4 can't be parsed.
-        self.map_robot = parse_position(data.get("position"))
-        self.base = img
+        self.robot = pose(data.get("position"))  # as of this upload
+        if self.robot:
+            self._marker(draw, self.robot, ROBOT_COLOR)
+        self._img = img
 
     def to_px(self, x_mm: float, y_mm: float) -> tuple[float, float]:
         col = (x_mm - self._ox) / self._res
@@ -193,24 +172,7 @@ class MapImage:
             draw.line([(x, y), (x + math.cos(a) * r * 1.6, y - math.sin(a) * r * 1.6)],
                       fill="white", width=max(2, int(r / 3)))
 
-    def png(self, robot: tuple[float, float, float | None] | None = None) -> bytes:
-        img = self.base
-        if robot := robot or self.map_robot:
-            img = img.copy()
-            self._marker(ImageDraw.Draw(img), robot, ROBOT_COLOR)
+    def png(self) -> bytes:
         out = io.BytesIO()
-        img.save(out, "PNG", compress_level=1)  # speed over size: redrawn every few seconds
+        self._img.save(out, "PNG", compress_level=1)  # speed over size: redrawn every 10 s
         return out.getvalue()
-
-
-def describe(data: dict) -> dict:
-    """Shape of every map-JSON key except the grid: finds where furniture etc. live."""
-    def short(v):
-        if isinstance(v, list):
-            first = v[0] if v else None
-            return f"list[{len(v)}]" + (f" {sorted(first)[:15]}" if isinstance(first, dict)
-                                        else f" e.g. {short(first)}" if v else "")
-        if isinstance(v, dict):
-            return f"dict {sorted(v)[:15]}"
-        return v if not isinstance(v, str) or len(v) <= 40 else f"str[{len(v)}]"
-    return {k: short(v) for k, v in data.items() if k != "map_data"}

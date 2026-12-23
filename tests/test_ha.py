@@ -38,7 +38,7 @@ URL = "https://fds.example/map?sig=secret"
 
 
 def _blob() -> bytes:
-    data = {"width": 4, "height": 4, "resolution": 50,
+    data = {"width": 4, "height": 4, "resolution": 50, "position": {"x": 50, "y": 100, "yaw": 7854},
             "map_data": base64.b64encode(zlib.compress(b"\1" * 16)).decode()}
     p = padding.PKCS7(128).padder()
     plain = p.update(zlib.compress(json.dumps(data).encode())) + p.finalize()
@@ -56,6 +56,25 @@ def mock_bluetooth_adapters():
     """Replaces the plugin's own fixture: no Bluetooth here, and it breaks on habluetooth updates."""
 
 
+class Robot:
+    """xiaomi_home's MIoTDevice: push subscriptions only."""
+    did = DID
+
+    def __init__(self):
+        self.subs = {}
+
+    def sub_property(self, handler, siid, piid):
+        self.subs[siid, piid] = handler
+        return 1
+
+    def unsub_property(self, siid, piid, sub_id):
+        del self.subs[siid, piid]
+
+    def uploaded(self, index):
+        """What d102gl pushes after every map upload, about every 10 s while it cleans."""
+        self.subs[10, 1]({"value": json.dumps({"index": index, "obj_name": f"42/{DID}/0"})}, None)
+
+
 @pytest.fixture
 def env(hass, aioclient_mock):
     mock_integration(hass, MockModule("xiaomi_home"))
@@ -64,15 +83,16 @@ def env(hass, aioclient_mock):
     vac = dr.async_get(hass).async_get_or_create(
         config_entry_id=xh.entry_id, identifiers={("xiaomi_home", f"de_{DID}")}, name="Robi")
     http = SimpleNamespace(get_props_async=AsyncMock(return_value=[
-        {"piid": 1, "value": f"42/{DID}/0", "code": 0}, {"piid": 4, "value": "[50, 50, 90]", "code": 0}]))
+        {"piid": 1, "value": f"42/{DID}/0", "code": 0}]))
     client = SimpleNamespace(cloud_server="de", miot_http=http, device_list={})
-    hass.data["xiaomi_home"] = {"miot_clients": {xh.entry_id: client}, "devices": {}}
+    robot = Robot()
+    hass.data["xiaomi_home"] = {"miot_clients": {xh.entry_id: client}, "devices": {xh.entry_id: [robot]}}
     entry = MockConfigEntry(
         domain="xiaomi_x20_map", unique_id=DID, options={"username": "u", "session": SESSION},
         data={"xiaomi_home_entry_id": xh.entry_id, "did": DID, "model": MODEL, "uid": "42"})
     entry.add_to_hass(hass)
     aioclient_mock.get(URL, content=_blob())
-    return SimpleNamespace(entry=entry, vac=vac)
+    return SimpleNamespace(entry=entry, vac=vac, robot=robot, xh=xh)
 
 
 async def _setup(hass, env, call):
@@ -151,6 +171,44 @@ async def test_download_timeout_has_a_message(hass, env, aioclient_mock):
     await _setup(hass, env, _ok)
     error = hass.states.get(_cam(hass)).attributes["error"]
     assert "TimeoutError" in error and "secret" not in error
+
+
+async def test_every_upload_is_fetched_once(hass, env):
+    asked = []
+
+    def call(mi, server, path, data):
+        asked.append(data["obj_name"])
+        return _ok(mi, server, path, data)
+
+    async def tick():
+        nonlocal now
+        now += timedelta(seconds=3)
+        await hass.async_block_till_done()  # let the push arrive first
+        async_fire_time_changed(hass, now)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    now = dt_util.utcnow()
+    await _setup(hass, env, call)
+    with patch("custom_components.xiaomi_x20_map.micloud.MiCloud.call", call):
+        await tick()
+        assert asked == [f"42/{DID}/0"]  # nothing new: no download
+        env.robot.uploaded(1798033997)
+        await tick()
+        assert len(asked) == 2
+        await tick()
+        assert asked == [f"42/{DID}/0"] * 2  # the name inside the JSON, not the JSON itself
+        # Reloading xiaomi_home makes new device objects: subscribe to those.
+        env.robot = Robot()
+        hass.data["xiaomi_home"]["devices"][env.xh.entry_id] = [env.robot]
+        await tick()
+        env.robot.uploaded(1798034009)
+        await tick()
+    assert len(asked) == 3
+    attrs = hass.states.get(_cam(hass)).attributes
+    assert attrs["map_obj_name"] == f"<uid>/{DID}/0"
+    assert attrs["robot_position"] == {"x": 50, "y": 100, "yaw": 90}
+    assert await hass.config_entries.async_unload(env.entry.entry_id)
+    assert not env.robot.subs
 
 
 async def test_new_login_reloads(hass, env):

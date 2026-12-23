@@ -14,19 +14,19 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.helper_integration import async_remove_helper_devices
 
 from . import VERSION
-from .map import MapImage, decrypt, describe, parse_position
+from .map import MapImage, decrypt, object_name
 from .micloud import MiCloud
 
 _LOGGER = logging.getLogger(__name__)
-MAP_SIID, MAP_OBJ_PIID, POS_PIID, MAP3D_PIID = 10, 1, 4, 9  # d102gl: vacuum-map / map-obj-name /
-# vacuum-position / map-3d-info
+MAP_OBJ = 10, 1  # d102gl: vacuum-map / map-obj-name
 TICK = timedelta(seconds=2)
-MAP_REFRESH_S = 600         # docked/idle: re-download the map file this often
-MAP_REFRESH_ACTIVE_S = 120  # cleaning: the map and the path grow
-POS_ACTIVE_S, POS_IDLE_S = 4, 300  # p10.4 poll while cleaning/returning, else
+# The robot announces every upload (about every 10 s while cleaning, none while docked).
+# These timers only matter if that push gets lost.
+MAP_REFRESH_S = 3600
+MAP_REFRESH_ACTIVE_S = 120
 ACTIVE_STATES = {"cleaning", "returning"}
 FAIL_BACKOFF_S = 600  # map download failed: don't re-probe every minute
-DOWNLOAD_TIMEOUT = aiohttp.ClientTimeout(total=60)  # position polling waits for the download
+DOWNLOAD_TIMEOUT = aiohttp.ClientTimeout(total=60)
 # Legacy Mi-account API routes (https://<region>.api.io.mi.com/app<path>), tried in order.
 # The same routes on xiaomi_home's OAuth host (de.ha.api.io.mi.com) all answer 404 (v0.1.1).
 URL_PATHS = [
@@ -49,19 +49,17 @@ async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities([MapCamera(hass, entry, device)])
 
 
-def _parse_map(raw: bytes, model: str, did: str) -> tuple[MapImage, dict]:
+def _parse_map(raw: bytes, model: str, did: str) -> MapImage:
     """Decrypt + draw: too slow for the event loop."""
-    data = decrypt(raw, model, did)
-    return MapImage(data), describe(data)
+    return MapImage(decrypt(raw, model, did))
 
 
 class MapCamera(Camera):
     _attr_has_entity_name = True
     _attr_translation_key = "map"  # name: translations/*.json
     _attr_frame_interval = 2  # MJPEG ("live" view): resend the cached frame every 2 s
-    # Change every few seconds while cleaning: keep them out of the recorder.
-    _unrecorded_attributes = frozenset({"robot_position_raw", "robot_position", "attempts",
-                                        "map_keys", "map_3d_info"})
+    # Big or changing every few seconds: keep them out of the recorder.
+    _unrecorded_attributes = frozenset({"robot_position", "attempts", "furniture"})
 
     def __init__(self, hass, entry, device):
         super().__init__()
@@ -71,11 +69,11 @@ class MapCamera(Camera):
         self._d = entry.data
         self._attr_unique_id = f"{entry.data['did']}_map"
         self._img: bytes | None = None
-        self._drawn = None  # (map, robot) that _img shows
+        self._drawn: MapImage | None = None  # the map that _img shows
         self._map: MapImage | None = None
-        self._robot = None
-        self._obj: str | None = None  # p10.1, last seen
-        self._map_due = self._pos_due = 0.0  # monotonic deadlines
+        self._obj: str | None = None  # cloud object name
+        self._map_due = 0.0  # monotonic deadline
+        self._dev = self._sub = None  # xiaomi_home's MIoTDevice, and our subscription on it
         self._was_active = False
         self._busy = False
         self._vacuum: str | None = None  # registry id of xiaomi_home's vacuum entity (survives renames)
@@ -145,64 +143,46 @@ class MapCamera(Camera):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        did, entry_id = self._d["did"], self._d["xiaomi_home_entry_id"]
         if self.device_entry:
             self._vacuum = next((e.id for e in er.async_entries_for_device(
                 er.async_get(self.hass), self.device_entry.id) if e.domain == "vacuum"), None)
-        # Push updates, if xiaomi_home's cloud MQTT forwards p10.4. MIoTDevice.sub_property
-        # keeps a handler list, so this doesn't replace xiaomi_home's own subscriber.
-        # ponytail: lost if xiaomi_home reloads (new device objects); polling still runs.
-        miot_dev = next((d for d in self.hass.data["xiaomi_home"]["devices"].get(entry_id, [])
-                         if d.did == did), None)
-        if miot_dev:
-            sub = miot_dev.sub_property(self._on_push, MAP_SIID, POS_PIID)
-            self.async_on_remove(lambda: miot_dev.unsub_property(MAP_SIID, POS_PIID, sub))
+        self._subscribe()
         self.async_on_remove(async_track_time_interval(self.hass, self._tick, TICK))
         # In the background: the first download must not hold up HA's startup.
         self._entry.async_create_background_task(self.hass, self._tick(), "x20 map first fetch")
 
+    async def async_will_remove_from_hass(self) -> None:
+        if self._dev:
+            self._dev.unsub_property(*MAP_OBJ, self._sub)
+
+    def _subscribe(self) -> None:
+        """Hear about map uploads. Reloading xiaomi_home makes a new device object: follow it.
+        MIoTDevice keeps a handler list, so this doesn't replace xiaomi_home's own subscriber."""
+        devices = self.hass.data["xiaomi_home"]["devices"].get(self._d["xiaomi_home_entry_id"], [])
+        dev = next((d for d in devices if d.did == self._d["did"]), None)
+        if dev is not self._dev:
+            self._dev = dev
+            self._sub = dev and dev.sub_property(self._on_push, *MAP_OBJ)
+
     def _on_push(self, params: dict, _ctx) -> None:
-        self.hass.loop.call_soon_threadsafe(self._push_position, params.get("value"))
+        self.hass.loop.call_soon_threadsafe(self._uploaded, params.get("value"))
 
     @callback
-    def _push_position(self, raw) -> None:
-        if self._set_robot(raw):
-            self.async_write_ha_state()
-
-    def _set_robot(self, raw) -> bool:
-        """Store a p10.4 value; True if it changed."""
-        attrs = self._attr_extra_state_attributes
-        if raw is None or raw == attrs.get("robot_position_raw"):
-            return False
-        attrs["robot_position_raw"] = raw
-        self._robot = parse_position(raw)
-        attrs["robot_position"] = (dict(zip(("x", "y", "yaw"), self._robot))
-                                   if self._robot else "unparsed")
-        return True
-
-    async def _poll_props(self) -> bool:
-        """Read p10.1 + p10.4 in one request. True if there's something new to show."""
-        did = self._d["did"]
-        try:
-            res = await self._client().miot_http.get_props_async([
-                {"did": did, "siid": MAP_SIID, "piid": MAP_OBJ_PIID},
-                {"did": did, "siid": MAP_SIID, "piid": POS_PIID}])
-        except Exception as ex:  # noqa: BLE001 - next poll tries again
-            err = str(ex) or type(ex).__name__
-            new = err != self._attr_extra_state_attributes.get("position_error")
-            self._attr_extra_state_attributes["position_error"] = err
-            return new
-        recovered = self._attr_extra_state_attributes.pop("position_error", None) is not None
-        vals = {r.get("piid"): r.get("value") for r in res or [] if r.get("code", 0) == 0}
-        if (obj := vals.get(MAP_OBJ_PIID)) and obj != self._obj:
-            if self._obj is not None:
-                self._map_due = 0  # robot uploaded a different map object
-            self._obj = obj
-            self._attr_extra_state_attributes["map_obj_name"] = self._redact(obj)
-        return self._set_robot(vals.get(POS_PIID)) or recovered
+    def _uploaded(self, raw) -> None:
+        if name := object_name(raw):
+            self._obj = name
+            if "error" not in self._attr_extra_state_attributes:  # else keep the back-off
+                self._map_due = 0
 
     async def _fetch_map(self) -> None:
         did, uid = self._d["did"], self._d["uid"]
+        if self._obj is None:  # not pushed yet: ask
+            try:
+                res = await self._client().miot_http.get_props_async(
+                    [{"did": did, "siid": MAP_OBJ[0], "piid": MAP_OBJ[1]}])
+                self._obj = object_name((res or [{}])[0].get("value"))
+            except Exception as ex:  # noqa: BLE001 - the guesses below usually work too
+                _LOGGER.debug("map-obj-name not readable: %s", type(ex).__name__)
         # p10.1 first; then the "<uid>/<did>/<slot>" names xiaomi-vac guesses.
         names = list(dict.fromkeys(c for c in (self._obj, f"{uid}/{did}/0", f"{uid}/{did}/1") if c))
         url, name = await self._file_url(names)
@@ -213,39 +193,33 @@ class MapCamera(Camera):
         except (aiohttp.ClientError, TimeoutError) as ex:  # str(ex) can carry the signed URL: keep it out
             status = getattr(ex, "status", "")
             raise RuntimeError(f"map download failed: {type(ex).__name__} {status}".rstrip()) from None
-        self._map, keys = await self.hass.async_add_executor_job(
+        self._map = await self.hass.async_add_executor_job(
             _parse_map, raw, self._d["model"], did)
         attrs = self._attr_extra_state_attributes
         attrs["obj_name_used"] = self._redact(name)
-        # Diagnostics while the furniture format is unknown (docs/research.md, open questions).
-        attrs["map_keys"] = {k: self._redact(v) for k, v in keys.items()}
-        try:
-            res = await self._client().miot_http.get_props_async(
-                [{"did": did, "siid": MAP_SIID, "piid": MAP3D_PIID}])
-            attrs["map_3d_info"] = self._redact((res or [{}])[0].get("value"))
-        except Exception as ex:  # noqa: BLE001 - diagnostics only
-            attrs["map_3d_info"] = f"error: {ex}"
+        if self._obj:
+            attrs["map_obj_name"] = self._redact(self._obj)
+        attrs["robot_position"] = (dict(zip(("x", "y", "yaw"), self._map.robot))
+                                   if self._map.robot else None)
+        # The type codes are still unknown (docs/research.md, open questions).
+        attrs["furniture"] = self._map.furniture
 
     async def _tick(self, _now=None) -> None:
         if self._busy:
             return
         self._busy = True
         try:
+            self._subscribe()
             now = time.monotonic()
             vacuum = self._vacuum and er.async_resolve_entity_id(er.async_get(self.hass), self._vacuum)
             state = self.hass.states.get(vacuum) if vacuum else None
             active = bool(state and state.state in ACTIVE_STATES)
             changed = active != self._was_active
             if changed:
-                self._pos_due = 0  # switch poll rate now
-                if self._was_active:
-                    self._map_due = 0  # clean finished: fetch the final map + path
+                self._map_due = min(self._map_due, now + MAP_REFRESH_ACTIVE_S)
             self._was_active = active
             self._attr_extra_state_attributes["live"] = active
 
-            if now >= self._pos_due:
-                self._pos_due = now + (POS_ACTIVE_S if active else POS_IDLE_S)
-                changed |= await self._poll_props()
             if now >= self._map_due:
                 self._map_due = now + (MAP_REFRESH_ACTIVE_S if active else MAP_REFRESH_S)
                 try:
@@ -265,9 +239,8 @@ class MapCamera(Camera):
             self._busy = False
 
     async def async_camera_image(self, width=None, height=None) -> bytes | None:
-        # Drawn only when someone looks, and only if the map or the robot changed since.
-        want = self._map, self._robot
-        if self._map and want != self._drawn:
-            img = await self.hass.async_add_executor_job(self._map.png, self._robot)
-            self._img, self._drawn = img, want
+        # Encoded only when someone looks, and only if the map changed since.
+        if (want := self._map) is not self._drawn:
+            self._img = await self.hass.async_add_executor_job(want.png)
+            self._drawn = want
         return self._img

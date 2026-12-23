@@ -36,34 +36,48 @@ assert img.size == (4, 2), img.size  # unknown row cropped
 assert img.getpixel((3, 0))[:3] == m._ROOM_COLORS[7 % 6] and img.getpixel((0, 1))[:3] == (0x33,) * 3
 assert img.getpixel((0, 0))[:3] == (0xcc,) * 3
 
-# Dock + robot: 20x20 floor at 50 mm/cell, origin (-500, -500) mm.
+# Dock + robot: 20x20 floor at 50 mm/cell, origin (-500, -500) mm. Headings are milliradians.
 floor = bytes([1]) * 400
 big = {"width": 20, "height": 20, "resolution": 50, "origin_x": -500, "origin_y": -500,
        "map_data": base64.b64encode(zlib.compress(floor)).decode(),
-       "have_pile": 1, "pile_x": 0, "pile_y": -400, "pile_yaw": 0}
+       "have_pile": True, "pile_x": 0, "pile_y": -400, "pile_yaw": 0}
+
+
+def render(**extra):
+    return Image.open(io.BytesIO(m.MapImage({**big, **extra}, scale=1).png()))
+
+
 mi = m.MapImage(big, scale=1)
 assert mi.to_px(-500, -500) == (0, 20)  # origin = bottom-left after the flip
 assert mi.to_px(0, 0) == (10, 10)
-assert mi.dock == (0.0, -400.0, 0.0)
+assert mi.dock == (0.0, -400.0, 0.0) and mi.robot is None
 assert m.MapImage({**big, "pile_x": None}).dock is None  # incomplete dock data must not kill the map
-pm = m.MapImage({**big, "paths": {"points": [{"x": -400, "y": 300}, {"x": 400, "y": 300}]}}, scale=1)
-assert Image.open(io.BytesIO(pm.png())).getpixel((10, 4)) == (255, 255, 255, 255)  # path: solid white
-im = Image.open(io.BytesIO(mi.png()))
+im = render(paths={"points": [{"x": -400, "y": 300}, {"x": 400, "y": 300}]})
+assert im.getpixel((10, 4)) == (255, 255, 255, 255)  # path: solid white
+im = render()
 assert im.getpixel((8, 18))[:3] == m.DOCK_COLOR  # pile (0, -400) mm -> near the bottom (centre = heading tick)
 assert im.getpixel((10, 5))[:3] == (0xcc,) * 3
-im = Image.open(io.BytesIO(mi.png(robot=(0, 250, 90))))
+im = render(position={"x": 0, "y": 250, "yaw": 1571})
 assert im.getpixel((8, 5))[:3] == m.ROBOT_COLOR  # (0, 250) mm -> 5 rows from the top
 assert im.getpixel((10, 1))[:3] == (255, 255, 255)  # heading 90 deg = north = up
 
-# p10.4 parsing: the formats seen in the references; unknown -> None, never raises.
-P = m.parse_position
-assert P('{"x": 100, "y": -20, "yaw": 9000}') == (100, -20, 90)
-assert P({"position": {"x": 1, "y": 2, "phi": 1.5707963}})[:2] == (1, 2)
-assert round(P({"position": {"x": 1, "y": 2, "phi": 1.5707963}})[2]) == 90
-assert P({"robotPos": [5, 6], "robotPhi": 180}) == (5, 6, 180)
-assert P("[10, 20]") == (10, 20, None) and P("10,20,45") == (10, 20, 45)
-assert P(None) is None and P("") is None and P("abc") is None and P({"x": "?"}) is None
-assert m.yaw_degrees(-90) == 270 and m.yaw_degrees("x") is None
+# The real robot's docked heading: 7853 mrad = 450 deg = straight out of the dock.
+assert m.pose({"x": -10, "y": -159, "yaw": 7853}) == (-10, -159, 90)
+assert m.pose({"x": 1, "y": 2, "yaw": -1571}) == (1, 2, 270)
+assert m.pose({"x": 1, "y": 2}) == (1, 2, None) and m.pose({"x": 1, "y": 2, "yaw": "?"}) == (1, 2, None)
+assert m.pose(None) is None and m.pose({"x": "?"}) is None and m.pose("") is None
+
+# Furniture: outlined; an entry in an unknown shape is skipped, not fatal.
+sofa = {"id": 1, "type": 1110, "pos": [-300, 0, 300, 0, 300, 300, -300, 300], "update": 0}
+im = render(furniture=[{"pos": None}, {"pos": [1, 2]}, {"pos": ["a"] * 8}, 5, sofa])
+assert im.getpixel((10, 10))[:3] == m.FURNITURE_COLOR and im.getpixel((10, 7))[:3] == (0xcc,) * 3
+render(furniture={"odd": 1})
+
+# p10.1: plain when idle, JSON with the upload time while cleaning.
+assert m.object_name("1/2/0") == "1/2/0" == m.object_name('{"index":1798033997,"obj_name":"1/2/0"}')
+assert m.object_name("") is None and m.object_name(None) is None and m.object_name("{broken") is None
+assert m.object_name('{"index":1}') is None
+
 try:
     m.decrypt(blob, MODEL, "999")
     raise AssertionError("wrong did must not decrypt")
@@ -81,9 +95,4 @@ try:
     raise AssertionError("huge map must be refused")
 except ValueError:
     pass
-
-D = m.describe({"map_data": "x" * 99, "width": 4, "furniture": [{"x": 1, "type": 3}], "s": "y" * 50,
-                "o": {"b": 1, "a": 2}, "e": []})
-assert D == {"width": 4, "furniture": "list[1] ['type', 'x']", "s": "str[50]",
-             "o": "dict ['a', 'b']", "e": "list[0]"}, D
 print("ok")

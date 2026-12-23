@@ -16,12 +16,12 @@ integration and puts the camera on the vacuum's existing device.
 Xiaomi Home's own login can't hand out the map download link, so that one call uses a second,
 legacy Mi-account login that you enter in this integration's options.
 
-- Live robot position while cleaning, map refresh every 2 minutes
+- Map, path and robot position refresh about every 10 seconds while cleaning
 - Captcha and 2FA handled inside the Configure dialog; the password is not stored
 - **Updates load by themselves, without restarting Home Assistant**
 - English and Hungarian
 
-Status: the map renders on a real X20 Pro. The robot position format is not confirmed yet, see
+Status: the map, dock and robot position work on a real X20 Pro. What is still unknown:
 [open questions](docs/research.md#open-questions).
 
 ## Install

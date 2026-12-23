@@ -5,18 +5,19 @@
 ```
 xiaomi_home (OAuth)                          legacy Mi-account API (micloud.py)
   p10.1 map object name ──────────────────────► signed file URL
-  p10.4 robot position ───┐                          │ download
-                          │                          ▼
-                          │        map.py: AES → zlib → JSON → base image
-                          ▼                          │
-                     camera.py: robot drawn on a copy of the base image → PNG
+  (pushed after every upload)                        │ download
+                                                     ▼
+                           map.py: AES → zlib → JSON → image (map, path, dock, robot)
+                                                     │
+                                                     ▼
+                                              camera.py → PNG
 ```
 
 | File | Role |
 |---|---|
 | `__init__.py` | entry setup, hot update |
 | `config_flow.py` | picks the vacuum; the options flow does the Mi login (captcha, 2FA) |
-| `camera.py` | polling schedule, attributes, serving the image |
+| `camera.py` | when to download, attributes, serving the image |
 | `micloud.py` | legacy Mi cloud client: login state machine, signed RC4 calls. Blocking, no HA imports |
 | `map.py` | decrypts and draws the map. Blocking, no HA imports |
 
@@ -30,9 +31,11 @@ Why two logins: Xiaomi Home's OAuth host answers 404 on every file-URL route
   identifier: that creates a duplicate device.
 - **Private API**: `hass.data["xiaomi_home"]` is Xiaomi Home's internal state. The client is
   looked up on every use, because reloading Xiaomi Home replaces it.
-- **One background tick** every 2 s decides what is due. It never overlaps itself.
-- **Drawing on demand**: the base image is drawn once per download, in the executor. The robot
-  is added only when someone views the camera and something changed.
+- **Push, not polling**: Xiaomi Home forwards p10.1 after every map upload. That only marks the
+  map as due; one background tick every 2 s does the download and never overlaps itself. The tick
+  also subscribes again when a reload of Xiaomi Home replaced its device object.
+- **Drawing** happens once per download, in the executor. The PNG is made only when someone views
+  the camera and the map changed.
 - **Secrets**: never put the password, tokens, a signed URL or the account `uid` in a log,
   attribute or exception text. `_redact` and the `from None` raises are there for that.
 - **Untrusted data**: the downloaded map has size limits (`MAX_JSON_BYTES`, `MAX_SIDE`).

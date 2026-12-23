@@ -5,6 +5,16 @@ restart says so.
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-23
+
+- The map, path and robot update as soon as the robot uploads a new map, about every 10 seconds
+  while it cleans. There is no polling any more, and no downloads while it stands in the dock.
+- Fixed: the robot and the dock pointed in the wrong direction.
+- Fixed: every download while cleaning began with a request that could only fail.
+- New: furniture outlines (not checked on a real map yet) and the `furniture` attribute.
+- Removed attributes: `robot_position_raw` and `map_3d_info` (always empty on this robot),
+  `position_error`, `map_keys`.
+
 ## 0.5.1 - 2026-12-23
 
 - The integration has its own icon.

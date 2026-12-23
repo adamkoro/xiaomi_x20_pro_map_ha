@@ -27,10 +27,10 @@ can't lock your account.
 
 ## The camera
 
-| | While cleaning or returning | Otherwise |
-|---|---|---|
-| Robot position | every 4 s | every 5 min |
-| Map and path | every 2 min, and right after cleaning | every 10 min |
+The robot uploads a new map about every 10 seconds while it cleans, and none while it stands in
+the dock. The camera downloads each one as soon as the robot announces it, so the robot, the path
+and the map all move together. In case an announcement gets lost, it also downloads every 2 minutes
+while cleaning and once an hour otherwise.
 
 After a failed map download it waits 10 minutes, and keeps showing the last good map.
 
@@ -42,11 +42,9 @@ After a failed map download it waits 10 minutes, and keeps showing the last good
 | `live` | the vacuum is cleaning or returning |
 | `error` | why the last map download failed; missing when all is well |
 | `attempts` | every cloud route tried in a failed download |
-| `position_error` | why the last position poll failed |
-| `robot_position` | `x`, `y` (mm) and `yaw` (degrees), or `unparsed` |
-| `robot_position_raw` | the position exactly as the robot sent it |
+| `robot_position` | `x`, `y` (mm) and `yaw` (degrees, counter-clockwise, 0 = right) at the last upload |
+| `furniture` | the furniture list from the map file, as the robot sent it |
 | `map_obj_name`, `obj_name_used`, `file_url_endpoint` | which cloud file and route the map came from |
-| `map_keys`, `map_3d_info` | diagnostics for finding the furniture data |
 
 ## Updating
 
@@ -77,7 +75,6 @@ A restart **is** needed:
 | `error`: "Mi session expired…" | Log in again under Configure. |
 | `error`: "no file URL endpoint worked…" | Look at `attempts`. |
 | `error`: "map download failed: …" | A network problem; it retries in 10 minutes. |
-| `robot_position` is `unparsed` | Open an issue with the value of `robot_position_raw`. |
 
 Debug log, in `configuration.yaml`:
 
