@@ -9,9 +9,15 @@
 > [Claude](https://claude.com/claude-code) (Anthropic's AI assistant).
 
 A HACS custom integration that adds a **live map camera** for the Xiaomi Robot Vacuum
-X20 Pro (`xiaomi.vacuum.d102gl`): rooms, walls, dock, cleaning path and the robot. It runs
+X20 Pro (`xiaomi.vacuum.d102gl`): rooms, furniture, dock, cleaning path and the robot. It runs
 **on top of** the official [Xiaomi Home](https://github.com/XiaoMi/ha_xiaomi_home)
 integration and puts the camera on the vacuum's existing device.
+
+<p align="center">
+  <img src="docs/images/map.png" width="640"
+       alt="Sample map: coloured rooms with names, furniture, the dock, the cleaning path and the robot">
+  <br><sub>Sample of a made-up flat, drawn by the integration's own code</sub>
+</p>
 
 Xiaomi Home's own login can't hand out the map download link, so that one call uses a second,
 legacy Mi-account login that you enter in this integration's options.
