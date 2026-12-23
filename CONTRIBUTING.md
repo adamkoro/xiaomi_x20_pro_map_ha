@@ -5,8 +5,7 @@ against it.
 
 1. Read [docs/architecture.md](docs/architecture.md), mainly "Decisions worth knowing" and
    "Hot update".
-2. Run the [tests](docs/architecture.md#tests) and `uvx ruff check .`; CI runs the same, plus
-   Home Assistant's hassfest and the HACS validation.
+2. Run the [tests and checks](docs/architecture.md#tests).
 3. Add a line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md) if users will notice the change.
 
 A new language is one file: copy `custom_components/xiaomi_x20_map/translations/en.json` and

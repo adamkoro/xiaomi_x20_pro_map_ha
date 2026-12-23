@@ -11,9 +11,12 @@ uv run --no-project --with pillow --with cryptography python tests/test_map.py
 uv run --no-project --with requests python tests/test_micloud.py
 uv run --no-project --with pytest-homeassistant-custom-component --with PyTurboJPEG \
   python -m pytest --asyncio-mode=auto tests/test_ha.py
+uvx ruff check .
+docker run --rm -v "$PWD":/github/workspace ghcr.io/home-assistant/hassfest
 ```
 
-Run all three after any code change. No robot or HA instance is available here: say what was
+Run all of them after any code change; there is no CI. **No GitHub workflows**: the owner
+doesn't want them. No robot or HA instance is available here: say what was
 only tested with fakes.
 
 ## Rules

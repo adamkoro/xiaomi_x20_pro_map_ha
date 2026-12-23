@@ -72,7 +72,12 @@ uv run --no-project --with requests python tests/test_micloud.py
 # In a real Home Assistant core, with xiaomi_home and Xiaomi's cloud faked
 uv run --no-project --with pytest-homeassistant-custom-component --with PyTurboJPEG \
   python -m pytest --asyncio-mode=auto tests/test_ha.py
+# Lint, and Home Assistant's own integration check
+uvx ruff check .
+docker run --rm -v "$PWD":/github/workspace ghcr.io/home-assistant/hassfest
 ```
+
+There is no CI on purpose: run these before every push.
 
 The test plugin pins the Home Assistant version it was made for, often a month or two behind.
 
@@ -80,6 +85,7 @@ The test plugin pins the Home Assistant version it was made for, often a month o
 
 1. Raise `version` in `manifest.json`, and `homeassistant` in `hacs.json` if a newer HA API is used.
 2. In `CHANGELOG.md`, move "Unreleased" under `## <version> - <date>`.
-3. Merge to `develop`, wait for a green *Validate* run, fast-forward `main`.
-4. `git tag -m v1.2.3 v1.2.3 && git push origin v1.2.3`. The *Release* workflow checks everything
-   again and publishes the changelog section; HACS then offers the update.
+3. Run all tests and checks, merge to `develop`, fast-forward `main`.
+4. `git tag -m v1.2.3 v1.2.3 && git push origin v1.2.3`. The tag must match `manifest.json`.
+5. On GitHub: *Releases → Draft a new release*, pick the tag, paste the changelog section. HACS
+   then offers the update.

@@ -1,6 +1,5 @@
 # <img src="custom_components/xiaomi_x20_map/brand/icon.png" alt="" width="40" align="top"> Xiaomi X20 Pro Map (Home Assistant)
 
-[![Validate](https://github.com/adamkoro/xiaomi_x20_pro_map_ha/actions/workflows/validate.yml/badge.svg?branch=develop)](https://github.com/adamkoro/xiaomi_x20_pro_map_ha/actions/workflows/validate.yml)
 [![Release](https://img.shields.io/github/v/release/adamkoro/xiaomi_x20_pro_map_ha)](https://github.com/adamkoro/xiaomi_x20_pro_map_ha/releases)
 [![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz)
 [![License](https://img.shields.io/github/license/adamkoro/xiaomi_x20_pro_map_ha)](LICENSE)

@@ -8,7 +8,7 @@ restart says so.
 ## 0.5.1 - 2026-12-23
 
 - The integration has its own icon.
-- MIT license, automatic checks and releases.
+- MIT license.
 
 ## 0.5.0 - 2026-12-23
 
