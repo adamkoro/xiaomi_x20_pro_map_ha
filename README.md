@@ -61,6 +61,12 @@ Coming from 0.4.0 or older, the update to 0.5.0 still needs one last restart.
 ## License
 
 [MIT](LICENSE). Parts are ported from
-[xiaomi-vac](https://github.com/letitbe-dull/xiaomi-vac) and
-[Xiaomi Cloud Map Extractor](https://github.com/PiotrMachowski/Home-Assistant-custom-components-Xiaomi-Cloud-Map-Extractor),
-see [third-party licenses](THIRD_PARTY_LICENSES.md). Not affiliated with Xiaomi.
+[xiaomi-vac](https://github.com/letitbe-dull/xiaomi-vac),
+[Xiaomi Cloud Map Extractor](https://github.com/PiotrMachowski/Home-Assistant-custom-components-Xiaomi-Cloud-Map-Extractor)
+and [Xiaomi-cloud-tokens-extractor](https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor),
+see [third-party licenses](custom_components/xiaomi_x20_map/THIRD_PARTY_LICENSES.md).
+
+This is an unofficial project, not affiliated with or endorsed by Xiaomi, Home Assistant or HACS.
+Names and trademarks belong to their owners and are used only to say what this works with. Xiaomi
+Home is a separate program with [its own license](https://github.com/XiaoMi/ha_xiaomi_home/blob/main/LICENSE.md)
+(non-commercial use only); this project contains none of its code.

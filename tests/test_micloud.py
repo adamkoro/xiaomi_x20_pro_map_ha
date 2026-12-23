@@ -87,4 +87,41 @@ try:
     raise AssertionError("call must fail")
 except m.CloudUnreachable as ex:
     assert ex.__suppress_context__ and "c2VjcmV0" not in str(ex)
+
+
+class Recorder(requests.Session):
+    """Answers every request with `answer` and keeps what was sent."""
+    answer, broken = "", ()
+
+    def request(self, method, url, **kw):
+        self.sent = method, url, kw
+        assert method == "GET" or kw["allow_redirects"] is False
+        r = _resp(self.answer)
+        r.status_code = 500 if url in self.broken else 200
+        return r
+
+
+m.requests.Session = Recorder
+c = m.MiCloud("user@example.com", "hunter2")
+c.restore({"user_id": "1", "ssecurity": "c2VjcmV0c2VjcmV0", "service_token": "tok", "pass_token": "pt"})
+Recorder.answer = "https://fds.example/?sig=secret"  # not encrypted
+assert c.call("de", "/x", {"obj_name": "x"}) == (200, "unreadable answer")
+_, url, kw = c._s.sent
+# The secret goes in the body (URLs get logged), and a redirect can't carry it to another host.
+assert "ssecurity" in kw["data"] and "params" not in kw and "?" not in url and kw["allow_redirects"] is False
+
+c._fields = {"hash": "x"}
+Recorder.answer = json.dumps({"code": 87001})
+assert c._auth2() == "captcha"
+# A renewal that brings no new serviceToken must not report the old one as success.
+c._s.cookies.set("serviceToken", "old", domain="sts.api.io.mi.com")
+Recorder.answer = json.dumps({"ssecurity": "c2VjcmV0", "location": "https://sts/x"})
+assert c.refresh() is False
+assert all(k.secure for k in c._s.cookies if k.name in ("passToken", "userId"))  # never over http
+Recorder.broken = ["https://sts/x"]  # Xiaomi's trouble: retry later, don't ask for a new login
+try:
+    c.refresh()
+    raise AssertionError("a server error is not a dead session")
+except m.CloudUnreachable:
+    pass
 print("ok")

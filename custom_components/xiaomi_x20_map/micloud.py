@@ -1,7 +1,8 @@
 """Legacy Mi-account cloud client, used ONLY to mint the map file URL.
 
-Blocking (requests); run it in an executor. Ported from Xiaomi Cloud Map Extractor's
-xiaomi_cloud_connector.py and letitbe-dull/xiaomi-vac's cloud/connector.py.
+Blocking (requests); run it in an executor. Ported from letitbe-dull/xiaomi-vac's
+cloud/connector.py and PiotrMachowski's Xiaomi Cloud Map Extractor (xiaomi_cloud_connector.py)
+and Xiaomi-cloud-tokens-extractor. Licenses: THIRD_PARTY_LICENSES.md.
 
 Login is a small state machine driven by the options flow. One MiCloud object (one
 requests.Session, so one set of cookies such as `ick`) lives across the flow's steps,
@@ -114,8 +115,8 @@ class MiCloud:
         """New ssecurity + serviceToken from the long-lived passToken. No captcha, no 2FA."""
         if not (self._pass_token and self._uid):
             return False
-        self._s.cookies.set("userId", str(self._uid), domain="xiaomi.com")
-        self._s.cookies.set("passToken", self._pass_token, domain="xiaomi.com")
+        self._s.cookies.set("userId", str(self._uid), domain="xiaomi.com", secure=True)
+        self._s.cookies.set("passToken", self._pass_token, domain="xiaomi.com", secure=True)
         r = self._req("GET", _LOGIN)
         if r.status_code >= 500:  # Xiaomi's trouble, not a dead passToken: retry later
             raise CloudUnreachable(f"Xiaomi login server error ({r.status_code})")
@@ -127,7 +128,11 @@ class MiCloud:
             return False
         self._ssecurity = j["ssecurity"]
         self._pass_token = j.get("passToken") or self._pass_token
-        self._req("GET", j["location"])
+        for c in [c for c in self._s.cookies if c.name == "serviceToken"]:  # don't take the old one for new
+            self._s.cookies.clear(c.domain, c.path, c.name)
+        r = self._req("GET", j["location"])
+        if r.status_code >= 500:
+            raise CloudUnreachable(f"Xiaomi login server error ({r.status_code})")
         self._token = self._cookie("serviceToken")
         return bool(self._token)
 
@@ -150,7 +155,8 @@ class MiCloud:
     def _auth2(self) -> str:
         try:
             # Form body, not query string: the URL (with the password hash) ends up in debug logs.
-            j = _json(self._req("POST", _AUTH2, data=self._fields).text)
+            # No redirects: they could carry it to another host.
+            j = _json(self._req("POST", _AUTH2, data=self._fields, allow_redirects=False).text)
         except ValueError:
             raise LoginError("Xiaomi login gave an unexpected answer") from None
 
@@ -275,7 +281,8 @@ class MiCloud:
         params.update(signature=self._sig(path, sn, params), ssecurity=self._ssecurity, _nonce=nonce)
         host = "api.io.mi.com" if server == "cn" else f"{server}.api.io.mi.com"
         r = self._req(
-            "POST", f"https://{host}/app{path}", params=params,
+            # In the body, without redirects: same reasons as in _auth2.
+            "POST", f"https://{host}/app{path}", data=params, allow_redirects=False,
             headers={"User-Agent": self._agent, "Accept-Encoding": "identity",
                      "Content-Type": "application/x-www-form-urlencoded",
                      "x-xiaomi-protocal-flag-cli": "PROTOCAL-HTTP2",
@@ -288,4 +295,4 @@ class MiCloud:
         try:
             return 200, json.loads(rc4(key, base64.b64decode(r.text)))
         except ValueError:
-            return 200, r.text[:200]
+            return 200, "unreadable answer"  # not its text: that may hold a signed URL

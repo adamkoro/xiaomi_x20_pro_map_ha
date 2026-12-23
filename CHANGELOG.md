@@ -5,6 +5,23 @@ restart says so.
 
 ## Unreleased
 
+## 0.7.1 - 2026-12-23
+
+Security and license review.
+
+- A damaged or hostile map file can no longer freeze Home Assistant, fill its memory or break its
+  state list: the download, the map and every value in it have limits.
+- Requests with Mi session secrets keep them out of the URL, which can end up in logs, and don't
+  follow redirects. Session cookies are sent, and map links accepted, only with https.
+- Links and the account ID of a shared home no longer reach attributes or the log, and Xiaomi's
+  error text can't put a link or image in the login dialog.
+- Fixed: one odd value in the map file (such as a path point without coordinates) lost the whole map.
+- Fixed: a session renewal could overwrite a login made at the same moment, or report success
+  without a new session.
+- The `furniture` attribute has only `type` and `pos`.
+- The license notices are installed with the integration, and Xiaomi-cloud-tokens-extractor is
+  credited.
+
 ## 0.7.0 - 2026-12-23
 
 - Furniture is drawn as solid shapes, a bed with pillows.
@@ -16,7 +33,7 @@ restart says so.
 ## 0.6.0 - 2026-12-23
 
 - The map, path and robot update as soon as the robot uploads a new map, about every 10 seconds
-  while it cleans. There is no polling any more, and no downloads while it stands in the dock.
+  while it cleans. There is no polling any more, and only one download an hour while it stands in the dock.
 - Fixed: the robot and the dock pointed in the wrong direction.
 - Fixed: every download while cleaning began with a request that could only fail.
 - New: furniture outlines and the `furniture` attribute.

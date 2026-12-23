@@ -32,8 +32,9 @@ from pytest_homeassistant_custom_component.common import (
 
 import custom_components
 from custom_components.xiaomi_x20_map.map import _aes, map_key, padding
+from custom_components.xiaomi_x20_map.micloud import LoginError
 
-DID, MODEL = "1173077953", "xiaomi.vacuum.d102gl"
+DID, MODEL = "123456789", "xiaomi.vacuum.d102gl"
 SESSION = {"user_id": "42", "ssecurity": "old", "service_token": "old", "pass_token": "pt"}
 URL = "https://fds.example/map?sig=secret"
 
@@ -174,6 +175,46 @@ async def test_download_timeout_has_a_message(hass, env, aioclient_mock):
     assert "TimeoutError" in error and "secret" not in error
 
 
+async def test_oversized_or_plain_http_download_is_refused(hass, env, aioclient_mock):
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(URL, content=b"0" * (4 * 2**20 + 1))
+    await _setup(hass, env, _ok)
+    assert "too large" in hass.states.get(_cam(hass)).attributes["error"]
+    await hass.config_entries.async_unload(env.entry.entry_id)
+    asked = aioclient_mock.call_count
+    await _setup(hass, env, lambda *_: (200, {"result": {"url": URL.replace("https", "http")}}))
+    error = hass.states.get(_cam(hass)).attributes["error"]
+    assert "https" in error and "secret" not in error and aioclient_mock.call_count == asked
+
+
+async def test_attributes_hold_no_secret_and_no_junk(hass, env):
+    # Another account's map (shared home), a link in Xiaomi's text, and text JSON can't carry.
+    client = hass.data["xiaomi_home"]["miot_clients"][env.xh.entry_id]
+    client.miot_http.get_props_async.return_value = [{"value": f"777777/{DID}/0"}]
+    text = f"\ud800 888888\\/{DID}\\/0 HTTPS:\\/\\/fds.example/map?sig=secret " + "x" * 10**6
+    await _setup(hass, env, lambda *_: (200, {"code": 1, "message": text}))
+    attempts = hass.states.get(_cam(hass)).attributes["attempts"]
+    assert f"<uid>/{DID}/0" in attempts[0]
+    assert not re.search("777777|888888|secret", str(attempts)) and len(str(attempts)) < 5000
+    "".join(attempts).encode()
+
+
+async def test_renewal_does_not_overwrite_a_newer_login(hass, env):
+    def refresh(mi):  # the user logs in again while this runs
+        hass.loop.call_soon_threadsafe(lambda: hass.config_entries.async_update_entry(
+            env.entry, options={"username": "u", "session": {"n": 1}}))
+        time.sleep(0.05)
+        return True
+
+    hass.config_entries.async_update_entry(
+        env.entry, options={"username": "u", "session": {**SESSION, "service_token": None}})
+    with patch("custom_components.xiaomi_x20_map.micloud.MiCloud.call", _ok), \
+            patch("custom_components.xiaomi_x20_map.micloud.MiCloud.refresh", refresh):
+        await hass.config_entries.async_setup(env.entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert env.entry.options["session"] == {"n": 1}
+
+
 async def test_every_upload_is_fetched_once(hass, env):
     asked = []
 
@@ -223,6 +264,20 @@ async def test_new_login_reloads(hass, env):
         await hass.async_block_till_done()
     assert env.entry.options == {"username": "u", "session": {"n": 1}}
     reload.assert_awaited_once_with(env.entry.entry_id)
+
+
+async def test_login_refusal_shows_no_links(hass, env):
+    def refuse(mi):
+        raise LoginError("Xiaomi refused the login (code ![p](https://evil.example/p.png): www.evil.example <b>)")
+
+    await _setup(hass, env, _ok)
+    flow = await hass.config_entries.options.async_init(env.entry.entry_id)
+    with patch("custom_components.xiaomi_x20_map.config_flow.MiCloud.begin_login", refuse):
+        flow = await hass.config_entries.options.async_configure(
+            flow["flow_id"], {"username": "u", "password": "p"})
+    assert flow["errors"] == {"base": "invalid_auth"}
+    info = flow["description_placeholders"]["info"]
+    assert info.startswith("**Xiaomi refused the login") and not set("[]!<>/.") & set(info)
 
 
 async def test_update_without_restart(hass, env, tmp_path, monkeypatch):

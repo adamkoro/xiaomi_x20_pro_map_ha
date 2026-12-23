@@ -1,5 +1,6 @@
 """Pick one vacuum from an already set-up xiaomi_home entry. No login of our own."""
 import base64
+import re
 
 import voluptuous as vol
 from homeassistant import config_entries
@@ -75,7 +76,9 @@ class MiAccountOptions(config_entries.OptionsFlowWithReload):
         except CloudUnreachable:
             return self._form(step_id, {"base": "cannot_connect"})
         except LoginError as ex:  # refused: back to the credentials form with Xiaomi's reason
-            return self._form("init", {"base": "invalid_auth"}, info=f"**{ex}**")
+            # The dialog renders markdown: leave nothing in Xiaomi's text that makes a link or image.
+            reason = re.sub(r"[^\w\s(),:'-]", "", str(ex))[:300]
+            return self._form("init", {"base": "invalid_auth"}, info=f"**{reason}**")
         if state == "ok":
             # No password: refresh() renews the session from the passToken alone.
             return self.async_create_entry(data={"username": self._creds["username"],

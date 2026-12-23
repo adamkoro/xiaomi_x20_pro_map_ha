@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import pathlib
+import time
 import zlib
 
 from cryptography.hazmat.primitives import padding
@@ -17,7 +18,7 @@ _spec = importlib.util.spec_from_file_location("x20map", _p)
 m = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(m)
 
-MODEL, DID = "xiaomi.vacuum.d102gl", "1173077953"
+MODEL, DID = "xiaomi.vacuum.d102gl", "123456789"
 
 # 4x3 grid: row 0 wall, row 1 floor + room 7, row 2 unknown.
 cells = bytes([255, 255, 255, 255, 1, 1, 7, 7, 0, 0, 0, 0])
@@ -107,4 +108,28 @@ try:
     raise AssertionError("huge map must be refused")
 except ValueError:
     pass
+# Hostile values: refused or skipped, and quickly (some of these froze all of Home Assistant).
+start = time.monotonic()
+grid = base64.b64encode(zlib.compress(b"\1" * 2048 * 2048)).decode()
+for bad in ({"resolution": 0.001}, {"resolution": float("nan")}, {"resolution": -50},
+            {"width": 2048, "height": 2048, "map_data": grid}, {"origin_x": float("inf")}):
+    try:
+        m.MapImage({**big, "position": {"x": 0, "y": 0}, **bad})
+        raise AssertionError(f"{str(bad)[:60]} must be refused")
+    except ValueError:
+        pass
+nan, inf = float("nan"), float("inf")
+assert m.pose({"x": nan, "y": 0}) is None and m.pose({"x": 1, "y": 2, "yaw": inf}) == (1, 2, None)
+assert m.pose({"x": 2**2000, "y": 0}) is None
+odd = [{"x": None, "y": 1}, {"x": nan, "y": 1}, {"x": 1e300, "y": 1}, 5]
+line = [{"x": -400, "y": 300}, {"x": 400, "y": 300}]
+assert m.MapImage({**big, "paths": {"points": odd + line}}).png() == m.MapImage({**big, "paths": line}).png()
+m.MapImage({**big, "paths": line * 500_000, "room_attrs": [room] * 100_000, "furniture": [bed] * 100_000})
+assert m.MapImage({**big, "room_attrs": [{**room, "name_pos_y": 1e300}, {**room, "name_pos_x": nan}]}).png() == plain
+assert m.MapImage({**big, "room_attrs": [{**room, "room_name": "a\nb"}]}).png() != plain
+# Only checked fields leave the map file: these end up in a Home Assistant attribute.
+assert m.MapImage({**big, "furniture": [2**70, "\ud800", {**bed, "pos": [2**31] * 8}, {**bed, "type": "\ud800"},
+                                        {**bed, "x": 2**70}]}).furniture == [{"type": 1110, "pos": bed["pos"]}]
+assert m.MapImage({**big, "furniture": {"odd": 1}}).furniture == []
+assert time.monotonic() - start < 10, "too slow"
 print("ok")

@@ -1,6 +1,7 @@
 """Map camera. xiaomi_home gives the device and map object name; a legacy Mi-account
 session (options flow) mints the file URL, which xiaomi_home's OAuth API can't."""
 import logging
+import re
 import time
 from datetime import timedelta
 
@@ -27,6 +28,7 @@ MAP_REFRESH_ACTIVE_S = 120
 ACTIVE_STATES = {"cleaning", "returning"}
 FAIL_BACKOFF_S = 600  # map download failed: don't re-probe every minute
 DOWNLOAD_TIMEOUT = aiohttp.ClientTimeout(total=60)
+MAX_DOWNLOAD_BYTES = 4 << 20
 # Legacy Mi-account API routes (https://<region>.api.io.mi.com/app<path>), tried in order.
 # The same routes on xiaomi_home's OAuth host (de.ha.api.io.mi.com) all answer 404 (v0.1.1).
 URL_PATHS = [
@@ -49,7 +51,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities([MapCamera(hass, entry, device)])
 
 
-def _parse_map(raw: bytes, model: str, did: str) -> MapImage:
+def _parse_map(raw: bytearray, model: str, did: str) -> MapImage:
     """Decrypt + draw: too slow for the event loop."""
     return MapImage(decrypt(raw, model, did))
 
@@ -90,10 +92,14 @@ class MapCamera(Camera):
         # Look up every time: a xiaomi_home reload replaces the client object.
         return self.hass.data["xiaomi_home"]["miot_clients"][self._d["xiaomi_home_entry_id"]]
 
-    def _redact(self, v):
-        """Map object names embed the Mi account uid; every HA user can read attributes."""
-        uid = self._d.get("uid")
-        return v.replace(str(uid), "<uid>") if uid and isinstance(v, str) else v
+    def _redact(self, text: str) -> str:
+        """Text for an attribute or the log, which every HA user can read: short, without links
+        (a signed one opens the map) and Mi account uids (object names: "<uid>/<did>/0")."""
+        text = re.sub(r"(?i)https?(?::|%3A)\S+", "<url>", text[:1000].replace("\\/", "/"))
+        text = re.sub(rf"[^/\s]+/(?={re.escape(self._d['did'])}/)", "<uid>/", text)
+        if uid := self._d.get("uid"):
+            text = text.replace(str(uid), "<uid>")
+        return text[:300].encode("utf-8", "replace").decode()  # a lone surrogate breaks HA's JSON
 
     async def _login(self) -> None:
         if self._mi is None:
@@ -105,13 +111,15 @@ class MapCamera(Camera):
             return
         # Expired session: renew with the passToken. A password login could need a captcha
         # or 2FA, which only the options flow can show, so never try one here.
+        before = self._entry.options
         if not await self.hass.async_add_executor_job(self._mi.refresh):
             self._blocked = ("Mi session expired and could not be renewed: open Configure on "
                              "Xiaomi X20 Pro Map and log in again")
             raise RuntimeError(self._blocked)
         # Keep it over a restart: Xiaomi may have replaced the passToken.
-        self.hass.config_entries.async_update_entry(
-            self._entry, options={**self._entry.options, "session": self._mi.session()})
+        if self._entry.options is before:  # else the user has just logged in again: keep that
+            self.hass.config_entries.async_update_entry(
+                self._entry, options={**before, "session": self._mi.session()})
 
     async def _file_url(self, names) -> tuple[str, str]:
         """First (url, name) that works; every attempt is kept in the 'attempts' attribute."""
@@ -186,10 +194,17 @@ class MapCamera(Camera):
         # p10.1 first; then the "<uid>/<did>/<slot>" names xiaomi-vac guesses.
         names = list(dict.fromkeys(c for c in (self._obj, f"{uid}/{did}/0", f"{uid}/{did}/1") if c))
         url, name = await self._file_url(names)
+        if not str(url).startswith("https://"):
+            raise RuntimeError("map download refused: the link isn't https")
         try:
-            async with async_get_clientsession(self.hass).get(url, timeout=DOWNLOAD_TIMEOUT) as r:
+            async with async_get_clientsession(self.hass).get(
+                    url, timeout=DOWNLOAD_TIMEOUT, allow_redirects=False) as r:  # could lead to http
                 r.raise_for_status()
-                raw = await r.read()
+                raw = bytearray()
+                async for chunk in r.content.iter_chunked(1 << 16):
+                    raw += chunk
+                    if len(raw) > MAX_DOWNLOAD_BYTES:
+                        raise RuntimeError("map file too large")
         except (aiohttp.ClientError, TimeoutError) as ex:  # str(ex) can carry the signed URL: keep it out
             status = getattr(ex, "status", "")
             raise RuntimeError(f"map download failed: {type(ex).__name__} {status}".rstrip()) from None
@@ -227,7 +242,7 @@ class MapCamera(Camera):
                     self._attr_extra_state_attributes.pop("error", None)
                     self._attr_extra_state_attributes.pop("attempts", None)
                 except Exception as ex:  # noqa: BLE001 - keep the last good map
-                    err = str(ex) or type(ex).__name__
+                    err = self._redact(str(ex) or type(ex).__name__)
                     if err != self._attr_extra_state_attributes.get("error"):  # once, not every retry
                         _LOGGER.warning("map fetch failed: %s", err)
                     self._attr_extra_state_attributes["error"] = err

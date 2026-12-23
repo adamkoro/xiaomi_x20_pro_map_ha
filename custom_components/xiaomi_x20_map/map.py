@@ -45,8 +45,13 @@ def decrypt(raw: bytes, model: str, did: str) -> dict:
     return json.loads(_inflate(u.update(plain) + u.finalize(), MAX_JSON_BYTES))
 
 
-MAX_JSON_BYTES = 64 << 20  # a real map JSON is a few MB; this only stops a zip bomb
-MAX_SIDE = 2048  # cells; 100 m at 50 mm/cell. Raise if a huge map gets rejected.
+# The map file is untrusted: without limits a tiny one can freeze or fill up all of Home Assistant.
+# ponytail: guessed from real homes, with room to spare. Raise one if a real map gets rejected.
+MAX_JSON_BYTES = 4 << 20  # parsed, hostile JSON takes 50 times as much memory
+MAX_SIDE = 2048  # cells; 100 m at 50 mm/cell
+MAX_CELLS = 1 << 20  # after cropping; 2600 m2 at 50 mm/cell
+MAX_ITEMS = 100  # furniture, rooms
+MAX_PATH = 50_000  # points; the oldest are left out
 
 
 def _inflate(buf: bytes, limit: int) -> bytes:
@@ -84,15 +89,30 @@ PATH_COLOR = (0xff, 0xff, 0xff, 0xff)  # opaque: alpha shows the card background
 ROBOT_RADIUS_MM = 175  # X20 Pro is ~35 cm across
 
 
+def _num(v) -> float:
+    """A finite number below 1 km in mm; anything else is a ValueError."""
+    try:
+        n = float(v)
+    except (TypeError, OverflowError):
+        raise ValueError("not a number") from None
+    if not abs(n) < 1e6:  # also true for NaN
+        raise ValueError("number out of range")
+    return n
+
+
+def _items(v, limit: int) -> list:
+    return v[-limit:] if isinstance(v, list) else []
+
+
 def pose(p) -> tuple[float, float, int | None] | None:
     """{"x", "y", "yaw"} of the map JSON -> (x_mm, y_mm, heading), or None if unreadable.
     Heading: degrees counter-clockwise from +x. The robot sends milliradians."""
     try:
-        x, y = float(p["x"]), float(p["y"])
+        x, y = _num(p["x"]), _num(p["y"])
     except (KeyError, TypeError, ValueError):
         return None
     try:
-        return x, y, round(math.degrees(float(p["yaw"]) / 1000)) % 360
+        return x, y, round(math.degrees(_num(p["yaw"]) / 1000)) % 360
     except (KeyError, TypeError, ValueError):
         return x, y, None
 
@@ -126,25 +146,40 @@ class MapImage:
         if bbox := img.getbbox():
             img = img.crop(bbox)
             self._left, self._top = bbox[0], bbox[1]
+        if img.width * img.height > MAX_CELLS:
+            raise ValueError("map area out of range")
         self._h, self._scale = h, scale
-        self._res = float(data.get("resolution") or 50)  # mm per cell
-        self._ox, self._oy = float(data.get("origin_x", 0)), float(data.get("origin_y", 0))
+        self._res = _num(data.get("resolution") or 50)  # mm per cell
+        if not 5 <= self._res <= 500:
+            raise ValueError("map resolution out of range")
+        self._ox, self._oy = _num(data.get("origin_x", 0)), _num(data.get("origin_y", 0))
         img = img.convert("RGBA").resize((img.width * scale, img.height * scale),
                                          Image.Resampling.NEAREST)
 
-        self.furniture = data.get("furniture")
+        self.furniture = []  # {"type", "pos": the 4 corners [x1, y1, ...] in mm}, checked
+        for item in _items(data.get("furniture"), MAX_ITEMS):
+            try:
+                kind, pos = int(_num(item["type"])), [_num(v) for v in item["pos"][:9]]
+            except (KeyError, TypeError, ValueError):
+                continue
+            if len(pos) == 8:
+                self.furniture.append({"type": kind, "pos": pos})
         layer = Image.new("RGBA", img.size)  # its own layer: ImageDraw doesn't blend on RGBA
-        for item in self.furniture if isinstance(self.furniture, list) else ():
+        for item in self.furniture:
             self._furniture(ImageDraw.Draw(layer), item)
         img.alpha_composite(layer)
 
         draw = ImageDraw.Draw(img)
         paths = data.get("paths")
-        pts = paths.get("points") if isinstance(paths, dict) else paths
-        line = [self.to_px(p["x"], p["y"]) for p in pts or ()
-                if isinstance(p, dict) and "x" in p and "y" in p]
-        if len(line) > 1:
-            draw.line(line, fill=PATH_COLOR, width=max(1, scale // 2))
+        line = []
+        for p in _items(paths.get("points") if isinstance(paths, dict) else paths, MAX_PATH):
+            try:
+                line.append(self.to_px(_num(p["x"]), _num(p["y"])))
+            except (KeyError, TypeError, ValueError):
+                continue
+        # In pieces: Pillow holds the GIL for a whole call, which would freeze Home Assistant.
+        for i in range(0, len(line) - 1, 200):
+            draw.line(line[i:i + 201], fill=PATH_COLOR, width=max(1, scale // 2))
         self._room_names(draw, data.get("room_attrs"))
         self.dock = None
         if data.get("have_pile", True):  # no or unreadable pile_x/pile_y: just no dock
@@ -162,15 +197,9 @@ class MapImage:
         return (col - self._left) * self._scale, (row - self._top) * self._scale
 
     def _furniture(self, draw, item) -> None:
-        try:  # "pos": the 4 corners [x1, y1, ...] in mm
-            pos = [float(v) for v in item["pos"]]
-        except (KeyError, TypeError, ValueError):
-            return
-        corners = [self.to_px(*xy) for xy in zip(pos[::2], pos[1::2])]
-        if len(corners) < 3:
-            return
+        corners = [self.to_px(*xy) for xy in zip(item["pos"][::2], item["pos"][1::2])]
         draw.polygon(corners, fill=FURNITURE_FILL, outline=FURNITURE_COLOR, width=max(1, self._scale // 2))
-        if item.get("type") != BED or len(corners) != 4:
+        if item["type"] != BED:
             return
         # Corners start at the item's own top left and go round by the bottom, so the head end is
         # between the last and the first one (deduced from one real bed).
@@ -185,10 +214,10 @@ class MapImage:
             font = ImageFont.load_default(4 * self._scale)
         except (ImportError, OSError):  # Pillow built without FreeType
             return
-        for room in rooms if isinstance(rooms, list) else ():
+        for room in _items(rooms, MAX_ITEMS):
             try:
-                name = str(room["room_name"] or "")[:30]
-                x, y = self.to_px(float(room["name_pos_x"]), float(room["name_pos_y"]))
+                name = " ".join(str(room["room_name"] or "")[:30].split())  # one line
+                x, y = self.to_px(_num(room["name_pos_x"]), _num(room["name_pos_y"]))
             except (KeyError, TypeError, ValueError):
                 continue
             # Pillow's built-in font has no accented letters: "Hálószoba" becomes "Haloszoba".

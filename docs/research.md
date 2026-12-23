@@ -7,7 +7,7 @@ For how the code works today, see [architecture.md](architecture.md).
 
 1. What do the furniture `type` codes mean? No project has a list. Seen so far, named only by size
    and room: 1110 bed (210 × 223 cm), 1400 table (133 × 122), 1410 table or desk (140 × 60),
-   1310 unsure (118 × 71). The camera's `furniture` attribute shows the raw list.
+   1310 unsure (118 × 71). The camera's `furniture` attribute shows `type` and `pos`.
 2. Is the head of a bed always between the last and the first corner of `pos`? It fits one real bed.
 
 Answered:

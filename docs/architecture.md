@@ -38,7 +38,12 @@ Why two logins: Xiaomi Home's OAuth host answers 404 on every file-URL route
   the camera and the map changed.
 - **Secrets**: never put the password, tokens, a signed URL or the account `uid` in a log,
   attribute or exception text. `_redact` and the `from None` raises are there for that.
-- **Untrusted data**: the downloaded map has size limits (`MAX_JSON_BYTES`, `MAX_SIDE`).
+- **Untrusted data**: the map file could be hostile. The link must be https, the download and each
+  step after it have limits (`MAX_*` in `camera.py` and `map.py`), every number goes through
+  `_num`, and only checked furniture fields become an attribute. A value outside the limits is
+  skipped, or the map is refused and the last good one stays.
+- **Requests that carry secrets** (password login, signed calls) send them in the body, not in the
+  URL (URLs get logged), and don't follow redirects. Neither does the map download.
 
 ## Hot update
 

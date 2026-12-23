@@ -33,7 +33,12 @@ only tested with fakes.
   Minimum version: `hacs.json`.
 - `translations/en.json` and `hu.json` must have the same keys and placeholders.
 - User-visible change: add it to `CHANGELOG.md` and update `docs/usage.md`.
-- Code ported from another project: check its license and add it to `THIRD_PARTY_LICENSES.md`.
+- Code ported from another project: check its license and add it to
+  `custom_components/xiaomi_x20_map/THIRD_PARTY_LICENSES.md` (HACS installs only that folder).
+  No images, logos or text from Xiaomi or anyone else.
+- The map file and Xiaomi's answers are untrusted: bound sizes and numbers (`_num`, `_items`),
+  and pass text through `_redact` before it reaches an attribute or log.
+- No real device IDs, account IDs or floor plans in tests or docs.
 
 ## Git
 

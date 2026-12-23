@@ -1,6 +1,6 @@
 # Third-party licenses
 
-Parts of this integration are ported from these projects, both under the MIT License.
+Parts of this integration are ported from these projects, all under the MIT License.
 
 ## letitbe-dull/xiaomi-vac
 
@@ -31,10 +31,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Xiaomi Cloud Map Extractor
+## PiotrMachowski's Xiaomi Cloud Map Extractor and Xiaomi-cloud-tokens-extractor
 
-<https://github.com/PiotrMachowski/Home-Assistant-custom-components-Xiaomi-Cloud-Map-Extractor>.
-Used in `micloud.py` (login and signed requests).
+<https://github.com/PiotrMachowski/Home-Assistant-custom-components-Xiaomi-Cloud-Map-Extractor> and
+<https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor>, the latter through xiaomi-vac.
+Used in `micloud.py` (login, captcha, 2FA, signed requests). Both have this license:
 
 ```
 MIT License
@@ -59,3 +60,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Images and font
+
+The icon and the sample map were drawn for this project. The text on the map uses the font built
+into Pillow, Aileron by Sora Sagano (CC0); it is not part of this repository.

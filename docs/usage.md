@@ -43,7 +43,7 @@ After a failed map download it waits 10 minutes, and keeps showing the last good
 | `error` | why the last map download failed; missing when all is well |
 | `attempts` | every cloud route tried in a failed download |
 | `robot_position` | `x`, `y` (mm) and `yaw` (degrees, counter-clockwise, 0 = right) at the last upload |
-| `furniture` | the furniture list from the map file, as the robot sent it |
+| `furniture` | the furniture in the map file: `type` (Xiaomi's code) and `pos` (the 4 corners in mm), at most 100 |
 | `map_obj_name`, `obj_name_used`, `file_url_endpoint` | which cloud file and route the map came from |
 
 ## Updating
