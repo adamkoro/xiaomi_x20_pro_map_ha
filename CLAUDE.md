@@ -29,9 +29,10 @@ only tested with fakes.
 - Check HA APIs in the source of the current release, not from memory; no deprecated ones.
   Minimum version: `hacs.json`.
 - `translations/en.json` and `hu.json` must have the same keys and placeholders.
-- User-visible change: raise `version` in `manifest.json` and update `docs/usage.md`.
+- User-visible change: add it to `CHANGELOG.md` and update `docs/usage.md`.
+- Code ported from another project: check its license and add it to `THIRD_PARTY_LICENSES.md`.
 
 ## Git
 
-`develop` is the default branch and what HACS installs; `main` follows it. Commits are
-SSH-signed.
+`develop` is the default branch, `main` follows it. HACS installs the latest GitHub release;
+how to make one: `docs/architecture.md`, "Release". Commits and tags are SSH-signed.

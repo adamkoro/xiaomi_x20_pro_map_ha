@@ -1,4 +1,9 @@
-# Xiaomi X20 Pro Map (Home Assistant)
+# <img src="custom_components/xiaomi_x20_map/brand/icon.png" alt="" width="40" align="top"> Xiaomi X20 Pro Map (Home Assistant)
+
+[![Validate](https://github.com/adamkoro/xiaomi_x20_pro_map_ha/actions/workflows/validate.yml/badge.svg?branch=develop)](https://github.com/adamkoro/xiaomi_x20_pro_map_ha/actions/workflows/validate.yml)
+[![Release](https://img.shields.io/github/v/release/adamkoro/xiaomi_x20_pro_map_ha)](https://github.com/adamkoro/xiaomi_x20_pro_map_ha/releases)
+[![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz)
+[![License](https://img.shields.io/github/license/adamkoro/xiaomi_x20_pro_map_ha)](LICENSE)
 
 > [!WARNING]
 > This repo is **under development**. The code and docs were written by
@@ -25,9 +30,9 @@ Status: the map renders on a real X20 Pro. The robot position format is not conf
 Needs Home Assistant **2026.8 or newer** (tested on 2026.10.4 and 2026.12.3) with Xiaomi Home
 set up.
 
-1. HACS → Custom repositories → this repo (Integration), or copy
-   `custom_components/xiaomi_x20_map/` into `/config/custom_components/`. Restart HA (only
-   for this first install).
+1. [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=adamkoro&repository=xiaomi_x20_pro_map_ha&category=integration)
+   and download it, or copy `custom_components/xiaomi_x20_map/` into
+   `/config/custom_components/`. Restart HA (only for this first install).
 2. *Settings → Devices & services → Add integration → Xiaomi X20 Pro Map*, pick the vacuum.
 3. On that integration's card, choose **Configure** and log in with your Mi account.
 
@@ -46,3 +51,11 @@ Coming from 0.4.0 or older, the update to 0.5.0 still needs one last restart.
 - [Usage](docs/usage.md): login, what gets stored, camera attributes, troubleshooting
 - [Architecture](docs/architecture.md): how it works, hot update, development and tests
 - [Research](docs/research.md): protocol findings, test history, open questions
+- [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+## License
+
+[MIT](LICENSE). Parts are ported from
+[xiaomi-vac](https://github.com/letitbe-dull/xiaomi-vac) and
+[Xiaomi Cloud Map Extractor](https://github.com/PiotrMachowski/Home-Assistant-custom-components-Xiaomi-Cloud-Map-Extractor),
+see [third-party licenses](THIRD_PARTY_LICENSES.md). Not affiliated with Xiaomi.

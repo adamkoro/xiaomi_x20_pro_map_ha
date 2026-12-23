@@ -1,12 +1,13 @@
 {
   "domain": "xiaomi_x20_map",
   "name": "Xiaomi X20 Pro Map",
-  "codeowners": [],
+  "codeowners": ["@adamkoro"],
   "config_flow": true,
   "dependencies": ["xiaomi_home"],
   "documentation": "https://github.com/adamkoro/xiaomi_x20_pro_map_ha",
   "integration_type": "device",
   "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/adamkoro/xiaomi_x20_pro_map_ha/issues",
   "requirements": [],
-  "version": "0.5.0"
+  "version": "0.5.1"
 }

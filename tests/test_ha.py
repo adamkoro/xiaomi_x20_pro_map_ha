@@ -16,15 +16,20 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-import custom_components
 import pytest
 from homeassistant.components.camera import async_get_image
 from homeassistant.config_entries import HANDLERS, ConfigEntryState
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry, MockModule, async_fire_time_changed, mock_integration)
+    MockConfigEntry,
+    MockModule,
+    async_fire_time_changed,
+    mock_integration,
+)
 
+import custom_components
 from custom_components.xiaomi_x20_map.map import _aes, map_key, padding
 
 DID, MODEL = "1173077953", "xiaomi.vacuum.d102gl"

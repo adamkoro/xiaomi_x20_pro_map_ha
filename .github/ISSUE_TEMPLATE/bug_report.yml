@@ -1,0 +1,46 @@
+name: Bug report
+description: Something doesn't work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check [troubleshooting](https://github.com/adamkoro/xiaomi_x20_pro_map_ha/blob/develop/docs/usage.md#troubleshooting) first.
+        **Never post your password, tokens or `.storage` files.**
+  - type: input
+    id: version
+    attributes:
+      label: Integration version
+      description: The camera's `version` attribute
+    validations:
+      required: true
+  - type: input
+    id: ha
+    attributes:
+      label: Home Assistant version
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Vacuum model
+      placeholder: xiaomi.vacuum.d102gl
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: attributes
+    attributes:
+      label: Camera attributes
+      description: Developer tools → States → the map camera. Remove `access_token` and `entity_picture`.
+      render: yaml
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      render: text
