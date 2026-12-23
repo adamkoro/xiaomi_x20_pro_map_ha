@@ -116,8 +116,11 @@ class MiCloud:
             return False
         self._s.cookies.set("userId", str(self._uid), domain="xiaomi.com")
         self._s.cookies.set("passToken", self._pass_token, domain="xiaomi.com")
+        r = self._req("GET", _LOGIN)
+        if r.status_code >= 500:  # Xiaomi's trouble, not a dead passToken: retry later
+            raise CloudUnreachable(f"Xiaomi login server error ({r.status_code})")
         try:
-            j = _json(self._req("GET", _LOGIN).text)
+            j = _json(r.text)
         except ValueError:
             return False
         if not (j.get("ssecurity") and j.get("location")):
@@ -146,7 +149,8 @@ class MiCloud:
 
     def _auth2(self) -> str:
         try:
-            j = _json(self._req("POST", _AUTH2, params=self._fields).text)
+            # Form body, not query string: the URL (with the password hash) ends up in debug logs.
+            j = _json(self._req("POST", _AUTH2, data=self._fields).text)
         except ValueError:
             raise LoginError("Xiaomi login gave an unexpected answer") from None
 
@@ -227,6 +231,8 @@ class MiCloud:
             raise LoginError("Xiaomi accepted the code but gave no way to finish the login")
         if "identity/result/check" in finish:
             finish = self._req("GET", finish, allow_redirects=False).headers.get("Location")
+            if not finish:
+                raise LoginError("Xiaomi 2FA finished without a redirect")
         r = self._req("GET", finish, allow_redirects=False)
         if r.status_code == 200 and "Xiaomi Account - Tips" in r.text:
             r = self._req("GET", finish, allow_redirects=False)

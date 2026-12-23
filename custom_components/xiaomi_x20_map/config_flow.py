@@ -53,7 +53,7 @@ class XiaomiX20MapFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
 
-class MiAccountOptions(config_entries.OptionsFlow):
+class MiAccountOptions(config_entries.OptionsFlowWithReload):
     """Legacy Mi-account login, used only to get the map file URL.
 
     init (user + password) -> [captcha] -> [2fa] -> saves the session. One MiCloud object
@@ -73,7 +73,9 @@ class MiAccountOptions(config_entries.OptionsFlow):
         except LoginError as ex:  # refused: back to the credentials form with Xiaomi's reason
             return self._form("init", {"base": "invalid_auth"}, info=f"**{ex}**")
         if state == "ok":
-            return self.async_create_entry(data={**self._creds, "session": self._mi.session()})
+            # No password: refresh() renews the session from the passToken alone.
+            return self.async_create_entry(data={"username": self._creds["username"],
+                                                 "session": self._mi.session()})
         nxt = "captcha" if state == "captcha" else "twofa"
         # Same step again after a code was typed = that code was wrong (captcha: new image).
         return self._form(nxt, {"base": "wrong_code"} if nxt == step_id else {})

@@ -1,0 +1,55 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Válassz egy Xiaomi Home porszívót",
+        "data": {
+          "did": "Porszívó"
+        }
+      }
+    },
+    "abort": {
+      "no_xiaomi_home": "Előbb állítsd be a Xiaomi Home integrációt.",
+      "no_vacuums": "A Xiaomi Home-ban nincs porszívó.",
+      "already_configured": "Ehhez a porszívóhoz már van térkép."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Mi-fiók a térképhez",
+        "description": "A Xiaomi Home saját bejelentkezésével nem tölthető le a térkép, ezért ez az integráció belép a Mi-fiókodba (a régi API-n), de csak azért, hogy lekérje a térképfájl linkjét. Minden más továbbra is a Xiaomi Home-on keresztül megy. Ebben a konfigurációs bejegyzésben csak a munkamenet tárolódik, a jelszó nem.\n\n{info}",
+        "data": {
+          "username": "Mi-fiók (e-mail, telefonszám vagy azonosító)",
+          "password": "Jelszó"
+        }
+      },
+      "captcha": {
+        "title": "Captcha",
+        "description": "A Xiaomi captchát kér ehhez a bejelentkezéshez. Írd be a látható karaktereket:\n\n{image}",
+        "data": {
+          "code": "Captcha kód"
+        }
+      },
+      "twofa": {
+        "title": "Ellenőrző kód",
+        "description": "A Xiaomi ellenőrző kódot küldött ({channel}). Írd be ide.",
+        "data": {
+          "code": "Ellenőrző kód"
+        }
+      }
+    },
+    "error": {
+      "wrong_code": "Hibás kód. Próbáld újra.",
+      "invalid_auth": "A Xiaomi elutasította a bejelentkezést, lásd a fenti üzenetet.",
+      "cannot_connect": "A Xiaomi nem érhető el. Ellenőrizd a Home Assistant internetkapcsolatát, és próbáld újra."
+    }
+  },
+  "entity": {
+    "camera": {
+      "map": {
+        "name": "Térkép"
+      }
+    }
+  }
+}

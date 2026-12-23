@@ -1,0 +1,154 @@
+"""The integration inside a real Home Assistant core, with xiaomi_home and Xiaomi's cloud faked.
+
+Run: uv run --no-project --with pytest-homeassistant-custom-component --with PyTurboJPEG
+     python -m pytest --asyncio-mode=auto tests/test_ha.py
+"""
+import base64
+import json
+import pathlib
+import re
+import zlib
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from homeassistant.components.camera import async_get_image
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry, MockModule, mock_integration)
+
+from custom_components.xiaomi_x20_map.map import _aes, map_key, padding
+
+DID, MODEL = "1173077953", "xiaomi.vacuum.d102gl"
+SESSION = {"user_id": "42", "ssecurity": "old", "service_token": "old", "pass_token": "pt"}
+URL = "https://fds.example/map?sig=secret"
+
+
+def _blob() -> bytes:
+    data = {"width": 4, "height": 4, "resolution": 50,
+            "map_data": base64.b64encode(zlib.compress(b"\1" * 16)).decode()}
+    p = padding.PKCS7(128).padder()
+    plain = p.update(zlib.compress(json.dumps(data).encode())) + p.finalize()
+    return json.dumps({"version": 2, "data": base64.b64encode(
+        _aes(map_key(MODEL, DID), plain, True)).decode()}).encode()
+
+
+@pytest.fixture(autouse=True)
+def _custom(enable_custom_integrations):
+    """Let hass load custom_components/."""
+
+
+@pytest.fixture
+def mock_bluetooth_adapters():
+    """Replaces the plugin's own fixture: no Bluetooth here, and it breaks on habluetooth updates."""
+
+
+@pytest.fixture
+def env(hass, aioclient_mock):
+    mock_integration(hass, MockModule("xiaomi_home"))
+    xh = MockConfigEntry(domain="xiaomi_home")
+    xh.add_to_hass(hass)
+    vac = dr.async_get(hass).async_get_or_create(
+        config_entry_id=xh.entry_id, identifiers={("xiaomi_home", f"de_{DID}")}, name="Robi")
+    http = SimpleNamespace(get_props_async=AsyncMock(return_value=[
+        {"piid": 1, "value": f"42/{DID}/0", "code": 0}, {"piid": 4, "value": "[50, 50, 90]", "code": 0}]))
+    client = SimpleNamespace(cloud_server="de", miot_http=http, device_list={})
+    hass.data["xiaomi_home"] = {"miot_clients": {xh.entry_id: client}, "devices": {}}
+    entry = MockConfigEntry(
+        domain="xiaomi_x20_map", unique_id=DID, options={"username": "u", "session": SESSION},
+        data={"xiaomi_home_entry_id": xh.entry_id, "did": DID, "model": MODEL, "uid": "42"})
+    entry.add_to_hass(hass)
+    aioclient_mock.get(URL, content=_blob())
+    return SimpleNamespace(entry=entry, vac=vac)
+
+
+async def _setup(hass, env, call):
+    def refresh(mi):
+        mi._token, mi._pass_token = "new", "pt2"
+        return True
+
+    with patch("custom_components.xiaomi_x20_map.micloud.MiCloud.call", call), \
+            patch("custom_components.xiaomi_x20_map.micloud.MiCloud.refresh", refresh):
+        await hass.config_entries.async_setup(env.entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+
+def _cam(hass) -> str:
+    return er.async_get(hass).async_get_entity_id("camera", "xiaomi_x20_map", f"{DID}_map")
+
+
+def _ok(mi, server, path, data):
+    return 200, {"result": {"url": URL}}
+
+
+async def test_png_on_the_xiaomi_home_device(hass, env, caplog):
+    # What an older version left behind: a device of our own that copies xiaomi_home's identifier.
+    reg = dr.async_get(hass)
+    old = reg.async_get_or_create(config_entry_id=env.entry.entry_id,
+                                  identifiers={("xiaomi_home", f"de_{DID}")})
+    er.async_get(hass).async_get_or_create("camera", "xiaomi_x20_map", f"{DID}_map", device_id=old.id,
+                                           config_entry=env.entry, suggested_object_id="robi_map")
+    await _setup(hass, env, _ok)
+    img = await async_get_image(hass, _cam(hass))
+    assert img.content.startswith(b"\x89PNG") and img.content_type == "image/png"
+    assert er.async_get(hass).async_get(_cam(hass)).device_id == env.vac.id
+    assert not dr.async_entries_for_config_entry(reg, env.entry.entry_id)
+    assert "deprecated" not in caplog.text
+
+
+async def test_hungarian(hass, env):
+    def shape(v):  # same keys, same {placeholders}
+        return {k: shape(x) for k, x in v.items()} if isinstance(v, dict) else sorted(re.findall(r"{\w+}", v))
+
+    folder = pathlib.Path(__file__).parents[1] / "custom_components/xiaomi_x20_map/translations"
+    en, hu = (json.loads((folder / f"{lang}.json").read_text("utf-8")) for lang in ("en", "hu"))
+    assert shape(en) == shape(hu)
+    hass.config.language = "hu"
+    await _setup(hass, env, _ok)
+    assert hass.states.get(_cam(hass)).name == "Robi Térkép"
+
+
+async def test_waits_for_xiaomi_home(hass, env):
+    hass.data["xiaomi_home"]["miot_clients"].clear()
+    await _setup(hass, env, _ok)
+    assert env.entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_expired_session_is_renewed_at_once_and_saved(hass, env):
+    def call(mi, server, path, data):
+        return _ok(mi, server, path, data) if mi._token == "new" else (401, "auth err")
+
+    await _setup(hass, env, call)
+    assert "error" not in hass.states.get(_cam(hass)).attributes
+    assert env.entry.options["session"]["pass_token"] == "pt2"
+    assert env.entry.state is ConfigEntryState.LOADED
+
+
+async def test_odd_answer_from_one_route_does_not_stop_the_others(hass, env):
+    def call(mi, server, path, data):
+        return _ok(mi, server, path, data) if path.endswith("_pro") else (200, {"result": "fail"})
+
+    await _setup(hass, env, call)
+    assert "error" not in hass.states.get(_cam(hass)).attributes
+
+
+async def test_download_timeout_has_a_message(hass, env, aioclient_mock):
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(URL, exc=TimeoutError())
+    await _setup(hass, env, _ok)
+    error = hass.states.get(_cam(hass)).attributes["error"]
+    assert "TimeoutError" in error and "secret" not in error
+
+
+async def test_new_login_reloads(hass, env):
+    await _setup(hass, env, _ok)
+    flow = await hass.config_entries.options.async_init(env.entry.entry_id)
+    with patch("custom_components.xiaomi_x20_map.config_flow.MiCloud.begin_login", lambda mi: "ok"), \
+            patch("custom_components.xiaomi_x20_map.config_flow.MiCloud.session", lambda mi: {"n": 1}), \
+            patch.object(hass.config_entries, "async_reload", AsyncMock()) as reload:
+        await hass.config_entries.options.async_configure(
+            flow["flow_id"], {"username": "u", "password": "p"})
+        await hass.async_block_till_done()
+    assert env.entry.options == {"username": "u", "session": {"n": 1}}
+    reload.assert_awaited_once_with(env.entry.entry_id)

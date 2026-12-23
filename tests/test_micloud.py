@@ -39,7 +39,8 @@ class FakeXiaomi(requests.Session):
         if url.startswith(m._LOGIN):
             return _resp("&&&START&&&" + json.dumps({"_sign": "s"}))
         if url == m._AUTH2:
-            code = kw["params"].get("captCode")
+            assert "hash" not in (kw.get("params") or {}) and kw["data"]["hash"]  # body, not URL
+            code = kw["data"].get("captCode")
             if code == "right":
                 return _resp(json.dumps({"ssecurity": "c2VjcmV0", "userId": 1,
                                          "passToken": "pt", "location": "https://sts/x"}))

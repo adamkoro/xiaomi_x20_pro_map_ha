@@ -42,7 +42,20 @@ def decrypt(raw: bytes, model: str, did: str) -> dict:
         raise ValueError(f"unsupported map blob version {env.get('version')!r}")
     plain = _aes(map_key(model, did), base64.b64decode(env["data"]), False)
     u = padding.PKCS7(128).unpadder()
-    return json.loads(zlib.decompress(u.update(plain) + u.finalize()))
+    return json.loads(_inflate(u.update(plain) + u.finalize(), MAX_JSON_BYTES))
+
+
+MAX_JSON_BYTES = 64 << 20  # a real map JSON is a few MB; this only stops a zip bomb
+MAX_SIDE = 2048  # cells; 100 m at 50 mm/cell. Raise if a huge map gets rejected.
+
+
+def _inflate(buf: bytes, limit: int) -> bytes:
+    """zlib.decompress capped at `limit` bytes. Too big or truncated -> ValueError."""
+    d = zlib.decompressobj()
+    out = d.decompress(buf, limit)
+    if not d.eof:
+        raise ValueError("map data too large or truncated")
+    return out
 
 
 # Cell values: 0 unknown, 1-2 floor, 3-63 room grid id, >63 wall.
@@ -126,7 +139,10 @@ class MapImage:
 
     def __init__(self, data: dict, scale: int = 2):
         w, h = int(data["width"]), int(data["height"])
-        cells = zlib.decompress(base64.b64decode(data["map_data"]))[: w * h]
+        if not (0 < w <= MAX_SIDE and 0 < h <= MAX_SIDE):
+            raise ValueError(f"map size {w}x{h} out of range")
+        # Capped at w*h: extra bytes were cut off before too, and a bomb can't blow up memory.
+        cells = zlib.decompressobj().decompress(base64.b64decode(data["map_data"]), w * h)
         img = Image.frombytes("P", (w, h), cells)
         img.putpalette(bytes(_PALETTE))
         img.info["transparency"] = 0
@@ -150,9 +166,10 @@ class MapImage:
         if len(line) > 1:
             draw.line(line, fill=PATH_COLOR, width=max(1, scale // 2))
         self.dock = None
-        if data.get("have_pile", "pile_x" in data) and "pile_x" in data:
-            self.dock = (float(data["pile_x"]), float(data.get("pile_y", 0)),
-                         yaw_degrees(data.get("pile_yaw")))
+        if data.get("have_pile", True):  # no or unreadable pile_x/pile_y: just no dock
+            self.dock = parse_position({"x": data.get("pile_x"), "y": data.get("pile_y"),
+                                        "yaw": data.get("pile_yaw")})
+        if self.dock:
             self._marker(draw, self.dock, DOCK_COLOR, square=True)
         # Robot pose saved in the map file: the fallback when p10.4 can't be parsed.
         self.map_robot = parse_position(data.get("position"))

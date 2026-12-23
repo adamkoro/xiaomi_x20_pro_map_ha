@@ -45,6 +45,7 @@ mi = m.MapImage(big, scale=1)
 assert mi.to_px(-500, -500) == (0, 20)  # origin = bottom-left after the flip
 assert mi.to_px(0, 0) == (10, 10)
 assert mi.dock == (0.0, -400.0, 0.0)
+assert m.MapImage({**big, "pile_x": None}).dock is None  # incomplete dock data must not kill the map
 pm = m.MapImage({**big, "paths": {"points": [{"x": -400, "y": 300}, {"x": 400, "y": 300}]}}, scale=1)
 assert Image.open(io.BytesIO(pm.png())).getpixel((10, 4)) == (255, 255, 255, 255)  # path: solid white
 im = Image.open(io.BytesIO(mi.png()))
@@ -68,6 +69,19 @@ try:
     raise AssertionError("wrong did must not decrypt")
 except (ValueError, zlib.error):
     pass
+# Size limits: a zip bomb or absurd grid is refused, not inflated.
+try:
+    m._inflate(zlib.compress(b"\0" * 2000), 1000)
+    raise AssertionError("over-limit inflate must fail")
+except ValueError:
+    pass
+assert m._inflate(zlib.compress(b"ok"), 1000) == b"ok"
+try:
+    m.MapImage({**big, "width": 10**6, "height": 10**6})
+    raise AssertionError("huge map must be refused")
+except ValueError:
+    pass
+
 D = m.describe({"map_data": "x" * 99, "width": 4, "furniture": [{"x": 1, "type": 3}], "s": "y" * 50,
                 "o": {"b": 1, "a": 2}, "e": []})
 assert D == {"width": 4, "furniture": "list[1] ['type', 'x']", "s": "str[50]",

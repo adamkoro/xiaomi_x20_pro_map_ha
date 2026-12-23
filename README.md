@@ -15,6 +15,8 @@ Status: **in testing, no map rendered on the real robot yet.** See [Open questio
 
 ## Install
 
+Needs Home Assistant **2026.8 or newer** (tested on 2026.10.4 and 2026.12.3).
+
 1. HACS → Custom repositories → this repo (Integration), or copy
    `custom_components/xiaomi_x20_map/` into `/config/custom_components/`. Restart HA.
 2. *Settings → Devices & services → Add integration → Xiaomi X20 Pro Map*, pick the vacuum.
@@ -35,18 +37,24 @@ Status: **in testing, no map rendered on the real robot yet.** See [Open questio
   captcha opened in a browser, or a browser sign-in, does **not** clear them. That's
   why the dialog fetches the image itself and keeps one session across the steps.
 - Saved in this integration's config entry (`.storage/core.config_entries`): the
-  account, the password and the resulting session (`ssecurity`, `serviceToken`,
-  `passToken`). Never logged, never put in attributes or error texts.
+  account name and the resulting session (`ssecurity`, `serviceToken`, `passToken`),
+  as plain JSON (Home Assistant doesn't encrypt config entries). The password is
+  **not** saved (0.3.4+; an older saved one is removed on start). The `passToken` is
+  as powerful as the password, so guard `/config` and your backups. Never logged,
+  never put in attributes or error texts; the account `uid` is shown as `<uid>`.
 - The camera only uses the saved session. When it expires it renews it with the
   `passToken` (no password, no captcha). If that fails, it stops and its `error` says
   to log in again under Configure. It never tries a password login on its own, so it
   can't hit a captcha nobody sees or lock the account.
 
-### Self-checks (no HA needed)
+### Self-checks
 
 ```sh
 uv run --no-project --with pillow --with cryptography python tests/test_map.py
 uv run --no-project --with requests python tests/test_micloud.py
+# inside a real HA core (downloads it), with xiaomi_home and Xiaomi's cloud faked:
+uv run --no-project --with pytest-homeassistant-custom-component --with PyTurboJPEG \
+  python -m pytest --asyncio-mode=auto tests/test_ha.py
 ```
 
 ## Research findings (2026-11-14)
@@ -242,6 +250,20 @@ JSON format, so open question 4 is answered.
   `robot_position` (`{x, y, yaw}` or `"unparsed"`), `live`, `position_error`.
   `robot_position*` and `attempts` are kept out of the recorder.
 
+### v0.4.0: current Home Assistant, fixes
+
+- **HA 2026.8+ device model**: a device belongs to one config entry, so the camera links
+  to Xiaomi Home's device with `device_entry` (not a copied identifier). The duplicate
+  device older versions got is removed at start; the camera entity stays. Replaces the
+  deprecated `async_get_device`; the options flow is an `OptionsFlowWithReload`.
+- Setup retries while Xiaomi Home isn't running (was: `KeyError`).
+- An expired Mi session is renewed and the request repeated at once (was: no map update
+  for 10 minutes), and the renewed session is saved in the config entry.
+- Hungarian translation (`translations/hu.json`), including the camera's name.
+- The image is served as `image/png` (was labelled JPEG).
+- Decrypting runs outside the event loop, the first download no longer holds up HA's
+  startup, and the PNG is drawn only when someone views it and something changed.
+
 ## Plan
 
 1. ✅ Scaffold: config flow picks a xiaomi_home vacuum; a camera polls every 60 s:
@@ -251,8 +273,8 @@ JSON format, so open question 4 is answered.
 2. Install on HA, look at the camera's attributes / log, and answer the open questions.
 3. ✅ OAuth path refused (404 on every route) → optional legacy Mi-account login
    only for the file URL (v0.2.0).
-4. ✅ Session saved in the entry, renewed with the `passToken` (v0.2.1). The renewed
-   token isn't written back yet (memory only); write it back if renewals start failing.
+4. ✅ Session saved in the entry, renewed with the `passToken` (v0.2.1);
+   the renewed one is written back (v0.4.0).
 5. ✅ Dock, live robot (p10.4), path from the map JSON, faster polling while cleaning
    (v0.3.0). Confirm the p10.4 format and units on the real robot.
 6. Next: room names (p2.16), the live trajectory object (p10.2) if the map-file path
