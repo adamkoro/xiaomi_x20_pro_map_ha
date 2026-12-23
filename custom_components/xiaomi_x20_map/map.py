@@ -11,11 +11,12 @@ import hashlib
 import io
 import json
 import math
+import unicodedata
 import zlib
 
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 _IV = b"ABCDEF1234123412"
 
@@ -75,7 +76,10 @@ for _v in range(256):
 
 DOCK_COLOR = (0x2e, 0xa0, 0x43)
 ROBOT_COLOR = (0x1e, 0x6f, 0xd9)
-FURNITURE_COLOR = (0x59, 0x59, 0x59)
+FURNITURE_COLOR = (0x4e, 0x3b, 0x31, 0xff)
+FURNITURE_FILL = (0x8a, 0x6a, 0x55, 0xd0)
+PILLOW_COLOR = (0xf3, 0xec, 0xe4, 0xff)
+BED = 1110  # furniture "type"
 PATH_COLOR = (0xff, 0xff, 0xff, 0xff)  # opaque: alpha shows the card background (grey)
 ROBOT_RADIUS_MM = 175  # X20 Pro is ~35 cm across
 
@@ -105,9 +109,9 @@ def object_name(raw) -> str | None:
 
 
 class MapImage:
-    """Rooms, walls, furniture, path, dock and robot, drawn once per map download."""
+    """Rooms, walls, furniture, path, names, dock and robot, drawn once per map download."""
 
-    def __init__(self, data: dict, scale: int = 2):
+    def __init__(self, data: dict, scale: int = 4):
         w, h = int(data["width"]), int(data["height"])
         if not (0 < w <= MAX_SIDE and 0 < h <= MAX_SIDE):
             raise ValueError(f"map size {w}x{h} out of range")
@@ -128,22 +132,20 @@ class MapImage:
         img = img.convert("RGBA").resize((img.width * scale, img.height * scale),
                                          Image.Resampling.NEAREST)
 
-        draw = ImageDraw.Draw(img)
         self.furniture = data.get("furniture")
+        layer = Image.new("RGBA", img.size)  # its own layer: ImageDraw doesn't blend on RGBA
         for item in self.furniture if isinstance(self.furniture, list) else ():
-            try:  # "pos": corner points [x1, y1, x2, y2, ...] in mm
-                pos = [float(v) for v in item["pos"]]
-            except (KeyError, TypeError, ValueError):
-                continue
-            corners = [self.to_px(*xy) for xy in zip(pos[::2], pos[1::2])]
-            if len(corners) > 2:
-                draw.polygon(corners, outline=FURNITURE_COLOR)
+            self._furniture(ImageDraw.Draw(layer), item)
+        img.alpha_composite(layer)
+
+        draw = ImageDraw.Draw(img)
         paths = data.get("paths")
         pts = paths.get("points") if isinstance(paths, dict) else paths
         line = [self.to_px(p["x"], p["y"]) for p in pts or ()
                 if isinstance(p, dict) and "x" in p and "y" in p]
         if len(line) > 1:
             draw.line(line, fill=PATH_COLOR, width=max(1, scale // 2))
+        self._room_names(draw, data.get("room_attrs"))
         self.dock = None
         if data.get("have_pile", True):  # no or unreadable pile_x/pile_y: just no dock
             self.dock = pose({k: data.get(f"pile_{k}") for k in ("x", "y", "yaw")})
@@ -159,14 +161,52 @@ class MapImage:
         row = self._h - (y_mm - self._oy) / self._res  # flipped: north up
         return (col - self._left) * self._scale, (row - self._top) * self._scale
 
+    def _furniture(self, draw, item) -> None:
+        try:  # "pos": the 4 corners [x1, y1, ...] in mm
+            pos = [float(v) for v in item["pos"]]
+        except (KeyError, TypeError, ValueError):
+            return
+        corners = [self.to_px(*xy) for xy in zip(pos[::2], pos[1::2])]
+        if len(corners) < 3:
+            return
+        draw.polygon(corners, fill=FURNITURE_FILL, outline=FURNITURE_COLOR, width=max(1, self._scale // 2))
+        if item.get("type") != BED or len(corners) != 4:
+            return
+        # Corners start at the item's own top left and go round by the bottom, so the head end is
+        # between the last and the first one (deduced from one real bed).
+        (ax, ay), (bx, by), _, (dx, dy) = corners
+        for left in (0.08, 0.54):
+            draw.polygon([(ax + (dx - ax) * u + (bx - ax) * v, ay + (dy - ay) * u + (by - ay) * v)
+                          for u, v in ((left, 0.07), (left + 0.38, 0.07), (left + 0.38, 0.27), (left, 0.27))],
+                         fill=PILLOW_COLOR, outline=FURNITURE_COLOR)
+
+    def _room_names(self, draw, rooms) -> None:
+        try:
+            font = ImageFont.load_default(4 * self._scale)
+        except (ImportError, OSError):  # Pillow built without FreeType
+            return
+        for room in rooms if isinstance(rooms, list) else ():
+            try:
+                name = str(room["room_name"] or "")[:30]
+                x, y = self.to_px(float(room["name_pos_x"]), float(room["name_pos_y"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+            # Pillow's built-in font has no accented letters: "Hálószoba" becomes "Haloszoba".
+            name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+            half = draw.textlength(name, font=font) / 2 + self._scale
+            x = max(half, min(x, draw.im.size[0] - half))  # don't run off the picture
+            draw.text((x, y), name, font=font, anchor="mm", fill="white",
+                      stroke_width=max(1, self._scale // 2), stroke_fill=(0x33, 0x33, 0x33))
+
     def _marker(self, draw, pose, color, square=False) -> None:
         x, y = self.to_px(pose[0], pose[1])
         r = max(3.0, ROBOT_RADIUS_MM / self._res * self._scale)
         box = (x - r, y - r, x + r, y + r)
+        line = max(2, self._scale * 3 // 4)
         if square:
-            draw.rectangle(box, fill=color, outline="white", width=2)
+            draw.rectangle(box, fill=color, outline="white", width=line)
         else:
-            draw.ellipse(box, fill=color, outline="white", width=2)
+            draw.ellipse(box, fill=color, outline="white", width=line)
         if pose[2] is not None:  # heading tick; image y grows downward
             a = math.radians(pose[2])
             draw.line([(x, y), (x + math.cos(a) * r * 1.6, y - math.sin(a) * r * 1.6)],

@@ -54,7 +54,8 @@ it at once: integration card → ⋮ → **Reload**.
 
 Home Assistant and HACS don't know about this:
 
-- HACS still shows "restart required". You can ignore it; it goes away with the next restart.
+- HACS creates a "restart required" repair after every update. Ignore it: the integration removes
+  it once the new version runs. HACS's own page keeps saying so until the next restart.
 - The integration page shows the old version until the next restart. Look at the camera's
   `version` attribute instead.
 - Before HA 2026.11, new or changed texts in dialogs appear only after a restart.

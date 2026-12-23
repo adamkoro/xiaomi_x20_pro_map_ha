@@ -54,6 +54,9 @@ only runs the old code again. `__init__.py` works around this:
      `importlib.reload`, because Home Assistant holds references to those module objects.
 4. It then calls `async_setup_entry` again, which is now the new one.
 
+After a successful setup it deletes the "restart required" repair that HACS creates for every
+update (`issue_domain` is ours, the ID starts with `restart_required`).
+
 If the import fails, setup raises `ConfigEntryNotReady` with a request to restart, and retries
 by itself, so a fixed update recovers too.
 

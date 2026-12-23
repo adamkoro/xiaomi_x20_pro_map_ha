@@ -70,8 +70,20 @@ assert m.pose(None) is None and m.pose({"x": "?"}) is None and m.pose("") is Non
 # Furniture: outlined; an entry in an unknown shape is skipped, not fatal.
 sofa = {"id": 1, "type": 1110, "pos": [-300, 0, 300, 0, 300, 300, -300, 300], "update": 0}
 im = render(furniture=[{"pos": None}, {"pos": [1, 2]}, {"pos": ["a"] * 8}, 5, sofa])
-assert im.getpixel((10, 10))[:3] == m.FURNITURE_COLOR and im.getpixel((10, 7))[:3] == (0xcc,) * 3
+assert im.getpixel((10, 10)) == m.FURNITURE_COLOR  # edge
+assert im.getpixel((10, 7)) != im.getpixel((2, 7)) == (0xcc, 0xcc, 0xcc, 0xff)  # filled, floor beside it
 render(furniture={"odd": 1})
+# The owner's real bed (corners from the top left, by the bottom): pillows at the top end.
+bed = {"id": 2, "type": 1110, "pos": [-400, 400, -400, -400, 400, -400, 400, 400], "update": 1}
+im = Image.open(io.BytesIO(m.MapImage({**big, "have_pile": False, "furniture": [bed]}).png()))
+assert im.getpixel((28, 20)) == im.getpixel((52, 20)) == m.PILLOW_COLOR != im.getpixel((28, 60))
+
+# Room names: accents dropped, kept inside the picture, odd entries skipped.
+plain = m.MapImage(big).png()
+room = {"room_name": "Háló", "name_pos_x": 480, "name_pos_y": 0}
+named = m.MapImage({**big, "room_attrs": [room]}).png()
+assert named != plain and named == m.MapImage({**big, "room_attrs": [{**room, "room_name": "Halo"}]}).png()
+assert m.MapImage({**big, "room_attrs": [{"room_name": "x"}, 5, {**room, "room_name": ""}]}).png() == plain
 
 # p10.1: plain when idle, JSON with the upload time while cleaning.
 assert m.object_name("1/2/0") == "1/2/0" == m.object_name('{"index":1798033997,"obj_name":"1/2/0"}')

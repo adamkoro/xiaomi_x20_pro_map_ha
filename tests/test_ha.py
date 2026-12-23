@@ -21,6 +21,7 @@ from homeassistant.components.camera import async_get_image
 from homeassistant.config_entries import HANDLERS, ConfigEntryState
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -267,10 +268,15 @@ async def test_update_without_restart(hass, env, tmp_path, monkeypatch):
     change("camera.py", "_attr_frame_interval = 2", "_attr_frame_interval = 7")
     change("map.py", "ROBOT_RADIUS_MM = 175", "ROBOT_RADIUS_MM = 180")
     change("manifest.json", f'"version": "{version}"', '"version": "99.0.0"')
+    for owner in ("xiaomi_x20_map", "other"):  # what HACS does after every update
+        ir.async_create_issue(hass, "hacs", f"restart_required_1_{owner}", is_fixable=True, issue_domain=owner,
+                              severity=ir.IssueSeverity.WARNING, translation_key="restart_required")
     await ticks(1)
+    assert len(ir.async_get(hass).issues) == 2
     assert running() == (2, 175, version)  # maybe still being copied: wait for the next check
     await ticks(1)
     assert running() == (7, 180, "99.0.0")
+    assert list(ir.async_get(hass).issues) == [("hacs", "restart_required_1_other")]  # only ours is settled
     flows = sys.modules["custom_components.xiaomi_x20_map.config_flow"]
     assert HANDLERS["xiaomi_x20_map"] is flows.XiaomiX20MapFlow  # Configure uses the new code too
     assert env.entry.state is ConfigEntryState.LOADED

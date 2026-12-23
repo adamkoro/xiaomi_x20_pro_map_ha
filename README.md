@@ -39,7 +39,7 @@ set up.
 
 Install the update in HACS (or copy the new files). The integration notices within about a
 minute, loads the new code and reloads itself. **You don't need to restart Home Assistant**,
-and can ignore HACS's "restart required" notice. The camera's `version` attribute shows what
+and can ignore HACS's "restart required" notice; it disappears within about a minute. The camera's `version` attribute shows what
 is really running.
 
 Coming from 0.4.0 or older, the update to 0.5.0 still needs one last restart.

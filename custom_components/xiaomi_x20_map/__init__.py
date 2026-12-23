@@ -14,6 +14,7 @@ from pathlib import Path
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import translation
 from homeassistant.helpers.event import async_track_time_interval
 
@@ -77,6 +78,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.config_entries.async_update_entry(
             entry, options={k: v for k, v in entry.options.items() if k != "password"})
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    # HACS asks for a restart after every update of any integration. The new code runs by now.
+    for domain, issue_id in [key for key, issue in ir.async_get(hass).issues.items()
+                             if issue.issue_domain == DOMAIN and key[1].startswith("restart_required")]:
+        ir.async_delete_issue(hass, domain, issue_id)
 
     loaded = seen = _LOADED
 

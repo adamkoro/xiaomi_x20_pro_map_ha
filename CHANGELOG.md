@@ -5,13 +5,21 @@ restart says so.
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-23
+
+- Furniture is drawn as solid shapes, a bed with pillows.
+- Room names on the map (without accents: the built-in font has none).
+- Twice the resolution, so the map stays sharp when enlarged.
+- The "restart required" repair that HACS creates after every update disappears by itself once the
+  new version runs.
+
 ## 0.6.0 - 2026-12-23
 
 - The map, path and robot update as soon as the robot uploads a new map, about every 10 seconds
   while it cleans. There is no polling any more, and no downloads while it stands in the dock.
 - Fixed: the robot and the dock pointed in the wrong direction.
 - Fixed: every download while cleaning began with a request that could only fail.
-- New: furniture outlines (not checked on a real map yet) and the `furniture` attribute.
+- New: furniture outlines and the `furniture` attribute.
 - Removed attributes: `robot_position_raw` and `map_3d_info` (always empty on this robot),
   `position_error`, `map_keys`.
 

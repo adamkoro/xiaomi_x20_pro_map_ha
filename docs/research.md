@@ -5,10 +5,10 @@ For how the code works today, see [architecture.md](architecture.md).
 
 ## Open questions
 
-1. What do the furniture `type` codes mean (bed, sofa, …), and is `pos` really a list of corner
-   points? The camera's `furniture` attribute shows the raw list. The one other project that
-   mentions it ([xiaomi-vacuum-ov51gl](https://github.com/jrrome/xiaomi-vacuum-ov51gl/blob/main/docs/map.md))
-   has `{"type": 1110, "pos": [x1, y1, …]}`, without a list of codes.
+1. What do the furniture `type` codes mean? No project has a list. Seen so far, named only by size
+   and room: 1110 bed (210 × 223 cm), 1400 table (133 × 122), 1410 table or desk (140 × 60),
+   1310 unsure (118 × 71). The camera's `furniture` attribute shows the raw list.
+2. Is the head of a bed always between the last and the first corner of `pos`? It fits one real bed.
 
 Answered:
 
@@ -23,11 +23,9 @@ Answered:
 - The robot uploads a map about every 10 s while cleaning and returning, then a few more while the
   base station works. Standing in the dock it uploads nothing.
 - The furniture is in the map file: `furniture`, a list of `{id, pos, type, update}`. p10.9
-  `map-3d-info` is always empty.
+  `map-3d-info` is always empty. `pos` is the four corners in mm, `[x1, y1, … x4, y4]`.
 
 Details: [v0.6.0](#v060-measured-on-the-real-robot).
-
-Ideas for later: room names (`room_attrs[].room_name` with `name_pos_x/y` in the map file).
 
 ## Research findings (2026-11-14)
 
