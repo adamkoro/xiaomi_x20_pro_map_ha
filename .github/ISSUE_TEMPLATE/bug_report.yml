@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Check [troubleshooting](https://github.com/adamkoro/xiaomi_x20_pro_map_ha/blob/develop/docs/usage.md#troubleshooting) first.
+        Check [troubleshooting](https://github.com/adamkoro/xiaomi_x20_pro_map_ha/blob/main/docs/usage.md#troubleshooting) first.
         **Never post your password, tokens or `.storage` files.**
   - type: input
     id: version

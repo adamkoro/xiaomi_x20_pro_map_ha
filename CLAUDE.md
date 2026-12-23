@@ -37,5 +37,5 @@ only tested with fakes.
 
 ## Git
 
-`develop` is the default branch, `main` follows it. HACS installs the latest GitHub release;
+`main` is the only long-lived branch. HACS installs the latest GitHub release;
 how to make one: `docs/architecture.md`, "Release". Commits and tags are SSH-signed.

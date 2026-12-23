@@ -85,7 +85,7 @@ The test plugin pins the Home Assistant version it was made for, often a month o
 
 1. Raise `version` in `manifest.json`, and `homeassistant` in `hacs.json` if a newer HA API is used.
 2. In `CHANGELOG.md`, move "Unreleased" under `## <version> - <date>`.
-3. Run all tests and checks, merge to `develop`, fast-forward `main`.
+3. Run all tests and checks, merge to `main`.
 4. `git tag -m v1.2.3 v1.2.3 && git push origin v1.2.3`. The tag must match `manifest.json`.
 5. On GitHub: *Releases → Draft a new release*, pick the tag, paste the changelog section. HACS
    then offers the update.

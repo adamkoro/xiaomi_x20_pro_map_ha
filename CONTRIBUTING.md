@@ -1,6 +1,6 @@
 # Contributing
 
-Bug reports and pull requests are welcome. Branch from `develop` and open the pull request
+Bug reports and pull requests are welcome. Branch from `main` and open the pull request
 against it.
 
 1. Read [docs/architecture.md](docs/architecture.md), mainly "Decisions worth knowing" and
