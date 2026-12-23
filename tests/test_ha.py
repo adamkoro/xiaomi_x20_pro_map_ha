@@ -5,18 +5,25 @@ Run: uv run --no-project --with pytest-homeassistant-custom-component --with PyT
 """
 import base64
 import json
+import os
 import pathlib
 import re
+import shutil
+import sys
+import time
 import zlib
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import custom_components
 import pytest
 from homeassistant.components.camera import async_get_image
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import HANDLERS, ConfigEntryState
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry, MockModule, mock_integration)
+    MockConfigEntry, MockModule, async_fire_time_changed, mock_integration)
 
 from custom_components.xiaomi_x20_map.map import _aes, map_key, padding
 
@@ -152,3 +159,62 @@ async def test_new_login_reloads(hass, env):
         await hass.async_block_till_done()
     assert env.entry.options == {"username": "u", "session": {"n": 1}}
     reload.assert_awaited_once_with(env.entry.entry_id)
+
+
+async def test_update_without_restart(hass, env, tmp_path, monkeypatch):
+    """New files on disk are picked up by themselves; a broken update recovers once it's fixed."""
+    pkg = tmp_path / "xiaomi_x20_map"
+    shutil.copytree(pathlib.Path(__file__).parents[1] / "custom_components/xiaomi_x20_map", pkg,
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    for name in [n for n in sys.modules if n.startswith("custom_components.xiaomi_x20_map")]:
+        monkeypatch.delitem(sys.modules, name)  # and put the real ones back afterwards
+    monkeypatch.delitem(HANDLERS, "xiaomi_x20_map", raising=False)
+    monkeypatch.setattr(custom_components, "xiaomi_x20_map", None, raising=False)
+    monkeypatch.setattr(custom_components, "__path__", [str(tmp_path)])
+    hass.config_entries.async_update_entry(env.entry, options={})  # no Mi session: no network
+
+    clock = time.time()
+
+    def change(name, old, new):
+        nonlocal clock
+        clock += 10
+        text = (pkg / name).read_text("utf-8")
+        assert old in text
+        (pkg / name).write_text(text.replace(old, new), "utf-8")
+        os.utime(pkg / name, (clock, clock))
+
+    async def ticks(n):
+        for _ in range(n):
+            later.append(later[-1] + timedelta(seconds=31))
+            async_fire_time_changed(hass, later[-1])
+            await hass.async_block_till_done(wait_background_tasks=True)
+
+    later = [dt_util.utcnow()]
+    await hass.config_entries.async_setup(env.entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    def running():
+        cam = sys.modules["custom_components.xiaomi_x20_map.camera"]
+        entity = hass.data["camera"].get_entity(_cam(hass))
+        return (entity.frame_interval, cam.MapImage._marker.__globals__["ROBOT_RADIUS_MM"],
+                hass.states.get(_cam(hass)).attributes["version"])
+
+    version = running()[2]
+    assert running() == (2, 175, version)
+    change("camera.py", "_attr_frame_interval = 2", "_attr_frame_interval = 7")
+    change("map.py", "ROBOT_RADIUS_MM = 175", "ROBOT_RADIUS_MM = 180")
+    change("manifest.json", f'"version": "{version}"', '"version": "99.0.0"')
+    await ticks(1)
+    assert running() == (2, 175, version)  # maybe still being copied: wait for the next check
+    await ticks(1)
+    assert running() == (7, 180, "99.0.0")
+    flows = sys.modules["custom_components.xiaomi_x20_map.config_flow"]
+    assert HANDLERS["xiaomi_x20_map"] is flows.XiaomiX20MapFlow  # Configure uses the new code too
+    assert env.entry.state is ConfigEntryState.LOADED
+
+    change("map.py", "import math", "import math, not_installed")
+    await ticks(2)
+    assert env.entry.state is ConfigEntryState.SETUP_RETRY and "restart" in env.entry.reason
+    change("map.py", "import math, not_installed", "import math")
+    await hass.config_entries.async_reload(env.entry.entry_id)
+    assert env.entry.state is ConfigEntryState.LOADED

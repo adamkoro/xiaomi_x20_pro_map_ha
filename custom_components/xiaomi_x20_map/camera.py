@@ -12,6 +12,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.helper_integration import async_remove_helper_devices
 
+from . import VERSION
 from .map import MapImage, decrypt, describe, parse_position
 from .micloud import MiCloud
 
@@ -83,7 +84,8 @@ class MapCamera(Camera):
             self._mi = MiCloud()
             self._mi.restore(sess)
         self._blocked: str | None = None  # needs a new login via Configure: stop retrying
-        self._attr_extra_state_attributes = {}
+        # HA's own integration page shows the version from the last restart, so show the real one.
+        self._attr_extra_state_attributes = {"version": VERSION}
 
     def _client(self):
         # Look up every time: a xiaomi_home reload replaces the client object.
@@ -214,7 +216,7 @@ class MapCamera(Camera):
             _parse_map, raw, self._d["model"], did)
         attrs = self._attr_extra_state_attributes
         attrs["obj_name_used"] = self._redact(name)
-        # Diagnostics while the furniture format is unknown (README open question 7).
+        # Diagnostics while the furniture format is unknown (docs/research.md, open questions).
         attrs["map_keys"] = {k: self._redact(v) for k, v in keys.items()}
         try:
             res = await self._client().miot_http.get_props_async(

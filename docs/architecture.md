@@ -1,0 +1,83 @@
+# Architecture
+
+## Data flow
+
+```
+xiaomi_home (OAuth)                          legacy Mi-account API (micloud.py)
+  p10.1 map object name ──────────────────────► signed file URL
+  p10.4 robot position ───┐                          │ download
+                          │                          ▼
+                          │        map.py: AES → zlib → JSON → base image
+                          ▼                          │
+                     camera.py: robot drawn on a copy of the base image → PNG
+```
+
+| File | Role |
+|---|---|
+| `__init__.py` | entry setup, hot update |
+| `config_flow.py` | picks the vacuum; the options flow does the Mi login (captcha, 2FA) |
+| `camera.py` | polling schedule, attributes, serving the image |
+| `micloud.py` | legacy Mi cloud client: login state machine, signed RC4 calls. Blocking, no HA imports |
+| `map.py` | decrypts and draws the map. Blocking, no HA imports |
+
+Why two logins: Xiaomi Home's OAuth host answers 404 on every file-URL route
+([details](research.md#live-test-results)).
+
+## Decisions worth knowing
+
+- **Device**: a device belongs to one config entry since HA 2026.8, so the camera sets
+  `device_entry` to Xiaomi Home's device. Don't give it a `device_info` with Xiaomi Home's
+  identifier: that creates a duplicate device.
+- **Private API**: `hass.data["xiaomi_home"]` is Xiaomi Home's internal state. The client is
+  looked up on every use, because reloading Xiaomi Home replaces it.
+- **One background tick** every 2 s decides what is due. It never overlaps itself.
+- **Drawing on demand**: the base image is drawn once per download, in the executor. The robot
+  is added only when someone views the camera and something changed.
+- **Secrets**: never put the password, tokens, a signed URL or the account `uid` in a log,
+  attribute or exception text. `_redact` and the `from None` raises are there for that.
+- **Untrusted data**: the downloaded map has size limits (`MAX_JSON_BYTES`, `MAX_SIDE`).
+
+## Hot update
+
+Home Assistant imports an integration once and keeps the modules until it restarts; "Reload"
+only runs the old code again. `__init__.py` works around this:
+
+1. At import it notes the mtime and size of its files (`_LOADED`).
+2. Every 30 s it compares them with the disk. If they changed, and stayed the same between two
+   checks (so the copy has finished), it schedules a reload of the config entry.
+3. `async_setup_entry` calls `_load_new_code`, also on a manual Reload:
+   - `map` and `micloud` are dropped from `sys.modules`, to be imported afresh;
+   - `__init__`, `config_flow` and the platforms are reloaded **in place** with
+     `importlib.reload`, because Home Assistant holds references to those module objects.
+4. It then calls `async_setup_entry` again, which is now the new one.
+
+If the import fails, setup raises `ConfigEntryNotReady` with a request to restart, and retries
+by itself, so a fixed update recovers too.
+
+What this means for changes:
+
+- Don't keep state in module globals: it is lost on update.
+- These still need a restart; say so in the release notes: new `requirements` or
+  `dependencies` in the manifest, and a config entry `VERSION` bump (Home Assistant runs
+  `async_migrate_entry` before our setup, so with the old code).
+- With two vacuums each entry reloads by itself, so old and new code can run side by side for
+  up to a minute.
+
+## Tests
+
+```sh
+# Plain scripts, no Home Assistant
+uv run --no-project --with pillow --with cryptography python tests/test_map.py
+uv run --no-project --with requests python tests/test_micloud.py
+# In a real Home Assistant core, with xiaomi_home and Xiaomi's cloud faked
+uv run --no-project --with pytest-homeassistant-custom-component --with PyTurboJPEG \
+  python -m pytest --asyncio-mode=auto tests/test_ha.py
+```
+
+The test plugin pins the Home Assistant version it was made for, often a month or two behind.
+
+## Release
+
+1. Raise `version` in `manifest.json`, and `homeassistant` in `hacs.json` if a newer HA API is used.
+2. Run the three tests.
+3. Push to `develop`, the default branch: HACS installs from it while there is no GitHub release.
